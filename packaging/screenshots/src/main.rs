@@ -14,9 +14,18 @@ mod app;
 #[path = "../../../crates/plene-gui/src/document.rs"]
 #[rustfmt::skip]
 mod document;
+#[path = "../../../crates/plene-gui/src/folding.rs"]
+#[rustfmt::skip]
+mod folding;
+#[path = "../../../crates/plene-gui/src/related.rs"]
+#[rustfmt::skip]
+mod related;
 #[path = "../../../crates/plene-gui/src/rows.rs"]
 #[rustfmt::skip]
 mod rows;
+#[path = "../../../crates/plene-gui/src/search.rs"]
+#[rustfmt::skip]
+mod search;
 #[path = "../../../crates/plene-gui/src/text.rs"]
 #[rustfmt::skip]
 mod text;
@@ -45,6 +54,7 @@ fn main() {
         let app = app::App::new(
             Edition::default(),
             Ok((Glossary::default(), Vec::new())),
+            app::Settings::default(),
             Some(Path::new(sample)),
         );
         let mut harness = Harness::builder()

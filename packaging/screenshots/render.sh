@@ -9,9 +9,6 @@
 #
 # Needs a GPU adapter wgpu can open (a software one does), ImageMagick and
 # pngquant.
-#
-# Author: David M. Anderson
-# Built with AI assistance (Claude, Anthropic)
 set -eu
 
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
