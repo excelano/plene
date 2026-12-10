@@ -30,6 +30,14 @@ impl Rows {
         }
     }
 
+    /// Gives `row` a new height, moving the rows below it.
+    pub fn set_height(&mut self, row: usize, height: f32) {
+        let change = height - (self.tops[row + 1] - self.tops[row]);
+        for top in &mut self.tops[row + 1..] {
+            *top += change;
+        }
+    }
+
     pub fn total(&self) -> f32 {
         self.tops.last().copied().unwrap_or(0.0)
     }
@@ -116,5 +124,14 @@ mod tests {
         assert_eq!((calls.get(), rows.total()), (2, 40.0));
         rows.measure(80.0, 3, |_| 5.0);
         assert_eq!(rows.total(), 15.0);
+    }
+
+    #[test]
+    fn a_new_height_moves_the_rows_below() {
+        let mut rows = measured(&[10.0, 30.0, 20.0]);
+        rows.set_height(1, 50.0);
+        assert_eq!([rows.top(1), rows.top(2), rows.total()], [10.0, 60.0, 80.0]);
+        rows.set_height(1, 30.0);
+        assert_eq!([rows.top(2), rows.total()], [40.0, 60.0]);
     }
 }

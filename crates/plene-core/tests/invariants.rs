@@ -155,3 +155,14 @@ fn smoke_dir(dir: &Path) -> usize {
     }
     files
 }
+
+#[test]
+fn a_line_is_changed_when_any_token_is_expanded() {
+    let lines = transcribe(
+        "fn f() {\n    g(x);\n\n}\n",
+        Edition::default(),
+        &Glossary::default(),
+    );
+    let changed: Vec<bool> = lines.iter().map(|line| line.is_changed()).collect();
+    assert_eq!(changed, [true, false, false, false]);
+}

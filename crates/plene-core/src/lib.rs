@@ -71,6 +71,13 @@ pub struct Line {
     pub ending: String,
 }
 
+impl Line {
+    /// Whether the transcription differs from the source anywhere on the line.
+    pub fn is_changed(&self) -> bool {
+        self.spans.iter().any(|span| span.rendered != span.original)
+    }
+}
+
 /// Transcribes `source` into one `Line` per source line, matching `str::lines`:
 /// a trailing line ending does not start an extra empty line.
 pub fn transcribe(source: &str, edition: Edition, glossary: &Glossary) -> Vec<Line> {

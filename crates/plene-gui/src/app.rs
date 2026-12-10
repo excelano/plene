@@ -1,5 +1,5 @@
-//! The window: a toolbar, then the source and its transcription in two columns, one
-//! row per source line.
+//! The window: a toolbar, then the source and its transcription, one row per source
+//! line.
 //!
 //! Author: David M. Anderson
 //! Built with AI assistance (Claude, Anthropic)
@@ -68,9 +68,9 @@ pub struct App {
     open_error: Option<String>,
     document: Option<Document>,
     view: View,
-    /// Whether the transcription's pane shows beside the source's. It does at start,
-    /// and the choice holds across the files opened.
-    show_transcription: bool,
+    /// How the source and its transcription are laid out. Side by side at start, and
+    /// the choice holds across the files opened.
+    layout: Layout,
     /// The categories the reader has switched off: left as written in the
     /// transcription. All are on at start, and the choice holds across the files opened.
     kept: Vec<Category>,
@@ -86,6 +86,34 @@ pub struct App {
     title: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Layout {
+    SideBySide,
+    /// The source across the whole width, with the selected row's transcription
+    /// beneath its source.
+    SelectedLine,
+    SourceOnly,
+}
+
+impl Layout {
+    const ALL: [(Layout, &str); 3] = [
+        (Layout::SideBySide, "Side by side"),
+        (Layout::SelectedLine, "Selected line"),
+        (Layout::SourceOnly, "Source"),
+    ];
+
+    fn panes(self) -> usize {
+        match self {
+            Layout::SideBySide => 2,
+            Layout::SelectedLine | Layout::SourceOnly => 1,
+        }
+    }
+
+    fn transcription_shown(self) -> bool {
+        self != Layout::SourceOnly
+    }
+}
+
 /// Where the reader is in the open document: the rows' geometry, the selected row, the
 /// rows last in view, and what is folded away. The geometry and the rows in view count
 /// the rows shown, which skip the ones a fold hides; the selection is a document row.
@@ -99,6 +127,9 @@ struct View {
     folding: Folding,
     /// The document rows shown, made again when a fold changes.
     shown: Option<Rc<Vec<usize>>>,
+    /// The row shown with its transcription beneath it in the Selected line layout,
+    /// as the rows' geometry has it.
+    grown: Option<usize>,
 }
 
 impl View {
@@ -162,7 +193,7 @@ impl App {
             open_error: None,
             document: None,
             view: View::default(),
-            show_transcription: true,
+            layout: Layout::SideBySide,
             kept: settings.kept,
             save_to: settings.save_to,
             save_error: None,
@@ -226,11 +257,6 @@ impl App {
         }
         CentralPanel::default().show(ui, |ui| {
             if let Some(document) = &self.document {
-                let sides: &[Side] = if self.show_transcription {
-                    &[Side::Source, Side::Transcription]
-                } else {
-                    &[Side::Source]
-                };
                 Self::show_rows(
                     ui,
                     document,
@@ -238,7 +264,7 @@ impl App {
                     &self.glossary,
                     &self.search,
                     &mut self.related,
-                    sides,
+                    self.layout,
                 );
             } else {
                 ui.centered_and_justified(|ui| {
@@ -265,11 +291,10 @@ impl App {
             if ui.button("Open…").clicked() {
                 self.pick_file();
             }
-            if ui
-                .toggle_value(&mut self.show_transcription, "Transcription")
-                .changed()
-            {
-                self.rows_changed();
+            for (layout, label) in Layout::ALL {
+                if ui.selectable_label(self.layout == layout, label).clicked() {
+                    self.set_layout(layout);
+                }
             }
             self.expand_menu(ui);
             self.fold_buttons(ui);
@@ -314,6 +339,13 @@ impl App {
         if ui.add_enabled(folded, Button::new("Unfold all")).clicked() {
             self.view.folding.unfold_all();
             self.view.folds_changed(document);
+        }
+    }
+
+    fn set_layout(&mut self, layout: Layout) {
+        if layout != self.layout {
+            self.layout = layout;
+            self.rows_changed();
         }
     }
 
@@ -376,9 +408,8 @@ impl App {
                     .changed()
                 {
                     changed = true;
-                    if scope == Scope::Transcription && !self.show_transcription {
-                        self.show_transcription = true;
-                        self.rows_changed();
+                    if scope == Scope::Transcription && !self.layout.transcription_shown() {
+                        self.set_layout(Layout::SideBySide);
                     }
                 }
             }
@@ -412,7 +443,7 @@ impl App {
         }
         let from = self.view.selected.unwrap_or(self.view.top_row());
         self.search
-            .refresh(&document.lines, self.show_transcription, from);
+            .refresh(&document.lines, self.layout.transcription_shown(), from);
         if jump {
             self.go_to(self.search.current_row());
         }
@@ -436,9 +467,9 @@ impl App {
         }
     }
 
-    /// The rows in view, each with a pane for each of `sides`, and each pane with the
-    /// line number. A click selects a row; the arrow keys move the selection and Page Up
-    /// and Page Down scroll by the height of the view.
+    /// The rows in view, laid out by `layout`, each pane with the line number. A click
+    /// selects a row; the arrow keys move the selection and Page Up and Page Down scroll
+    /// by the height of the view.
     fn show_rows(
         ui: &mut Ui,
         document: &Document,
@@ -446,13 +477,18 @@ impl App {
         glossary: &Glossary,
         search: &Search,
         related: &mut Related,
-        sides: &[Side],
+        layout: Layout,
     ) {
         let lines = &document.lines;
         let font = FontId::monospace(FONT_SIZE);
         let (char_width, row_height) =
             ui.fonts_mut(|fonts| (fonts.glyph_width(&font, '0'), fonts.row_height(&font)));
-        let columns = Columns::new(ui.available_width(), char_width, lines.len(), sides.len());
+        let columns = Columns::new(
+            ui.available_width(),
+            char_width,
+            lines.len(),
+            layout.panes(),
+        );
         let column = columns.text_width;
         let visuals = ui.visuals().clone();
         let typing = ui.ctx().egui_wants_keyboard_input();
@@ -491,17 +527,37 @@ impl App {
             };
             view.selected = Some(shown[next]);
         }
-        view.rows.measure(column, shown.len(), |at| {
+        let grown = view
+            .selected
+            .filter(|row| layout == Layout::SelectedLine && lines[*row].is_changed());
+        let cell_height = |row: usize, side: Side| {
+            let job = layout_job(&lines[row], side, column, &visuals, &[]);
+            ui.fonts_mut(|fonts| fonts.layout_job(job))
+                .size()
+                .y
+                .max(row_height)
+        };
+        let height = |at: usize| {
             let row = shown[at];
-            sides
-                .iter()
-                .map(|&side| {
-                    let job = layout_job(&lines[row], side, column, &visuals, &[]);
-                    ui.fonts_mut(|fonts| fonts.layout_job(job)).size().y
-                })
-                .fold(row_height, f32::max)
-                + ROW_SPACING
-        });
+            let source = cell_height(row, Side::Source);
+            let cells = match layout {
+                Layout::SideBySide => source.max(cell_height(row, Side::Transcription)),
+                Layout::SelectedLine if grown == Some(row) => {
+                    source + cell_height(row, Side::Transcription)
+                }
+                Layout::SelectedLine | Layout::SourceOnly => source,
+            };
+            cells + ROW_SPACING
+        };
+        view.rows.measure(column, shown.len(), height);
+        if view.grown != grown {
+            for row in [view.grown, grown].into_iter().flatten() {
+                if let Ok(at) = shown.binary_search(&row) {
+                    view.rows.set_height(at, height(at));
+                }
+            }
+            view.grown = grown;
+        }
         let mut fold_toggled = false;
         ScrollArea::vertical()
             .auto_shrink(false)
@@ -557,11 +613,25 @@ impl App {
                             );
                         fold_marker(ui, centre, folded.is_some(), visuals.weak_text_color());
                     }
-                    for &side in sides {
+                    let stacked = layout == Layout::SelectedLine;
+                    let cells: &[Side] =
+                        if layout == Layout::SideBySide || stacked && view.grown == Some(row) {
+                            &[Side::Source, Side::Transcription]
+                        } else {
+                            &[Side::Source]
+                        };
+                    let mut below = 0.0;
+                    for &side in cells {
+                        let top = top + Vec2::new(0.0, below);
+                        let (pane, number) = if stacked && side == Side::Transcription {
+                            (Side::Source, "»".to_string())
+                        } else {
+                            (side, (row + 1).to_string())
+                        };
                         ui.painter().text(
-                            top + Vec2::new(columns.number_end(side), 0.0),
+                            top + Vec2::new(columns.number_end(pane), 0.0),
                             Align2::RIGHT_TOP,
-                            row + 1,
+                            number,
                             font.clone(),
                             visuals.weak_text_color(),
                         );
@@ -570,7 +640,7 @@ impl App {
                         let job = layout_job(&lines[row], side, column, &visuals, &marks);
                         let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
                         let rect = Rect::from_min_size(
-                            top + Vec2::new(columns.text_start(side), 0.0),
+                            top + Vec2::new(columns.text_start(pane), 0.0),
                             galley.size(),
                         );
                         if let Some(pointer) = click
@@ -604,6 +674,9 @@ impl App {
                                 font.clone(),
                                 visuals.weak_text_color(),
                             );
+                        }
+                        if stacked {
+                            below += galley.size().y.max(row_height);
                         }
                         ui.painter().galley(rect.min, galley, visuals.text_color());
                     }

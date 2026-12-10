@@ -41,7 +41,7 @@ The window is a separate package, `plene-gui`, from the same apt repository (`su
 
     plene-gui src/main.rs
 
-`plene-gui` shows the source and its transcription in two columns, one row per source line. Hovering a token with a glossary entry shows its role and what the glossary says about it. Clicking a row selects it, the arrow keys move the selection, and the Transcription button hides the right-hand pane when the source alone will do. A file can also be dropped on the window or opened with Ctrl+O.
+`plene-gui` shows the source and its transcription in two columns, one row per source line. Hovering a token with a glossary entry shows its role and what the glossary says about it. Clicking a row selects it and the arrow keys move the selection. The Selected line layout gives the source the whole width and shows only the selected row's transcription, beneath it, and the Source layout shows the source alone. A file can also be dropped on the window or opened with Ctrl+O.
 
 The expansions come from a glossary built into plene. Entries can be overridden by token and role in `~/.config/plene/glossary.toml` or in a file passed with `--glossary`; `plene --dump-glossary` prints the glossary in effect as a starting point. `DESIGN.md` describes the glossary and why it reads the way it does.
 

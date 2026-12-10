@@ -128,7 +128,7 @@ pub fn draw(lines: &[Line], view: View) -> String {
         .enumerate()
         .map(|(index, line)| (index + 1, line))
         .filter(|(number, _)| view.lines.is_none_or(|range| range.contains(*number)))
-        .filter(|(_, line)| !view.changed_only || is_changed(line))
+        .filter(|(_, line)| !view.changed_only || line.is_changed())
         .collect();
     let number_width = match rows.last() {
         Some((number, _)) if view.numbered() => number.to_string().len(),
@@ -136,7 +136,7 @@ pub fn draw(lines: &[Line], view: View) -> String {
     };
     let band_width = rows
         .iter()
-        .filter(|(_, line)| is_changed(line))
+        .filter(|(_, line)| line.is_changed())
         .map(|(_, line)| text_width(line, |span| &span.rendered))
         .max()
         .unwrap_or(0);
@@ -156,7 +156,7 @@ pub fn draw(lines: &[Line], view: View) -> String {
                 }
                 canvas.source(line);
                 canvas.out.push('\n');
-                if is_changed(line) {
+                if line.is_changed() {
                     canvas.number(None);
                     let gutter_style = Style::new().dimmed().bg_color(view.styling.band());
                     canvas.paint(EXPANSION_GUTTER, gutter_style);
@@ -176,7 +176,7 @@ pub fn draw(lines: &[Line], view: View) -> String {
                 canvas.source(line);
                 let padding = left_width - text_width(line, |span| &span.original);
                 canvas.out.push_str(&" ".repeat(padding));
-                if is_changed(line) {
+                if line.is_changed() {
                     canvas.paint(COLUMN_SEPARATOR, Style::new().dimmed());
                     canvas.expansion(line);
                 } else if text_width(line, |span| &span.original) > 0 {
@@ -242,10 +242,6 @@ impl Canvas {
             self.paint(&padding, Style::new().bg_color(band));
         }
     }
-}
-
-fn is_changed(line: &Line) -> bool {
-    line.spans.iter().any(|span| span.rendered != span.original)
 }
 
 /// Display width of one side of a line, as drawn.

@@ -322,19 +322,22 @@ fn one_pane_takes_the_whole_width() {
     );
 }
 
+fn choose_layout(harness: &mut Harness<'_, App>, label: &str) {
+    harness.get_by_label(label).click();
+    harness.run();
+}
+
 #[test]
 fn the_transcription_hides_and_shows_again() {
     let mut harness = numbered(3, "toggle.rs", WIDE);
-    assert!(harness.state().show_transcription);
-    harness.get_by_label("Transcription").click();
-    harness.run();
-    assert!(!harness.state().show_transcription);
+    assert_eq!(harness.state().layout, Layout::SideBySide);
+    choose_layout(&mut harness, "Source");
+    assert_eq!(harness.state().layout, Layout::SourceOnly);
     // The source's tokens still show their cards.
     assert!(hover_shows(&mut harness, 0..450, "fn  →  function"));
 
-    harness.get_by_label("Transcription").click();
-    harness.run();
-    assert!(harness.state().show_transcription);
+    choose_layout(&mut harness, "Side by side");
+    assert_eq!(harness.state().layout, Layout::SideBySide);
 }
 
 #[test]
@@ -345,10 +348,165 @@ fn hiding_the_transcription_measures_rows_by_the_source_alone() {
     let source = "fn f(a: &mut u8) {}\n";
     let mut harness = opened(source, "heights.rs", Vec2::new(150.0, 300.0));
     let both = harness.state().view.rows.total();
-    harness.get_by_label("Transcription").click();
+    // The toolbar runs past so narrow a window, and a button out of sight takes no
+    // click.
+    harness.state_mut().set_layout(Layout::SourceOnly);
     harness.run();
     let source_only = harness.state().view.rows.total();
     assert!(source_only < both, "{source_only} is not below {both}");
+}
+
+/// The texts painted in the window, as their galleys spell them.
+fn painted_texts(harness: &Harness<'_, App>) -> Vec<String> {
+    use eframe::egui::Shape;
+    harness
+        .output()
+        .shapes
+        .iter()
+        .filter_map(|clipped| match &clipped.shape {
+            Shape::Text(text) => Some(text.galley.text().to_string()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn the_selected_line_shows_its_transcription_beneath_it() {
+    let mut harness = numbered(5, "selected_line.rs", WIDE);
+    choose_layout(&mut harness, "Source");
+    let source_only = harness.state().view.rows.total();
+    choose_layout(&mut harness, "Selected line");
+    assert_eq!(harness.state().view.rows.total(), source_only);
+    assert!(!painted_texts(&harness).contains(&"»".to_string()));
+
+    press(&mut harness, Key::ArrowDown, 2);
+    let rows = &harness.state().view.rows;
+    let row = rows.bottom(0) - rows.top(0);
+    let grown = rows.bottom(1) - rows.top(1);
+    assert!(grown > 1.5 * row, "{grown} is not two lines of {row}");
+    assert_eq!(rows.total(), source_only + grown - row);
+    assert_eq!(harness.state().view.grown, Some(1));
+    let texts = painted_texts(&harness);
+    assert!(texts.contains(&"»".to_string()));
+    assert!(texts.contains(&"function f1() {}".to_string()), "{texts:?}");
+    assert!(!texts.contains(&"function f0() {}".to_string()));
+
+    press(&mut harness, Key::ArrowUp, 1);
+    let rows = &harness.state().view.rows;
+    assert_eq!(rows.bottom(0) - rows.top(0), grown);
+    assert_eq!(rows.bottom(1) - rows.top(1), row);
+    assert_eq!(rows.total(), source_only + grown - row);
+}
+
+#[test]
+fn a_line_the_transcription_leaves_as_written_shows_nothing_beneath_it() {
+    let mut harness = opened("fn f() {\n    g(x);\n}\n", "unchanged_line.rs", WIDE);
+    choose_layout(&mut harness, "Selected line");
+    let total = harness.state().view.rows.total();
+    press(&mut harness, Key::ArrowDown, 2);
+    assert_eq!(selected(&harness), Some(1));
+    assert_eq!(harness.state().view.grown, None);
+    assert_eq!(harness.state().view.rows.total(), total);
+    assert!(!painted_texts(&harness).contains(&"»".to_string()));
+}
+
+#[test]
+fn a_click_grows_the_row_it_selects() {
+    let mut harness = numbered(30, "selected_click.rs", WIDE);
+    choose_layout(&mut harness, "Selected line");
+    let y = top_of_row(&mut harness, 3);
+    assert_eq!(harness.state().view.grown, Some(3));
+    click(&mut harness, Pos2::new(300.0, y));
+    assert_eq!(
+        selected(&harness),
+        Some(3),
+        "the row stays under the pointer"
+    );
+}
+
+/// Where the transcription beneath the selected `row` starts, in the Selected line
+/// layout: just below the top of its second line.
+fn transcription_top(harness: &mut Harness<'_, App>, row: usize) -> f32 {
+    let top = top_of_row(harness, row);
+    let rows = &harness.state().view.rows;
+    top + (rows.bottom(row) - rows.top(row)) / 2.0
+}
+
+#[test]
+fn the_transcription_beneath_a_line_shows_its_cards() {
+    let mut harness = opened("fn f() {}\nfn g() {}\n", "selected_card.rs", WIDE);
+    choose_layout(&mut harness, "Selected line");
+    let y = transcription_top(&mut harness, 0);
+    let card = (24..120).step_by(3).any(|x| {
+        harness.hover_at(Pos2::new(x as f32, y + 2.0));
+        harness.run();
+        harness.query_by_label_contains("fn  →  function").is_some()
+    });
+    assert!(card);
+}
+
+#[test]
+fn a_click_on_the_transcription_beneath_a_line_marks_namesakes() {
+    let mut harness = opened(NAMES, "selected_related.rs", WIDE);
+    choose_layout(&mut harness, "Selected line");
+    let y = transcription_top(&mut harness, 0) + 2.0;
+    let marked = (24..300).step_by(4).any(|x| {
+        let pos = Pos2::new(x as f32, y);
+        harness.hover_at(pos);
+        harness.drag_at(pos);
+        harness.drop_at(pos);
+        harness.run();
+        harness.state().related.count() == 3
+    });
+    assert!(marked);
+    assert_eq!(selected(&harness), Some(0));
+}
+
+#[test]
+fn choosing_the_layout_already_shown_leaves_the_search_where_it_is() {
+    let mut harness = searching(
+        "fn a(x: &mut u8, y: &mut u8) {}\n",
+        "same_layout.rs",
+        "&mut",
+    );
+    harness.get_by_label("Next").click();
+    harness.run();
+    harness.get_by_label("2 of 2");
+    choose_layout(&mut harness, "Side by side");
+    harness.get_by_label("2 of 2");
+}
+
+#[test]
+fn folding_away_the_grown_row_grows_the_row_that_holds_it() {
+    let mut harness = opened(
+        "fn f() {\n    g(&x);\n}\nfn h() {}\n",
+        "selected_fold.rs",
+        WIDE,
+    );
+    choose_layout(&mut harness, "Selected line");
+    press(&mut harness, Key::ArrowDown, 2);
+    assert_eq!(harness.state().view.grown, Some(1));
+    press(&mut harness, Key::ArrowLeft, 1);
+    assert_eq!(selected(&harness), Some(0));
+    assert_eq!(harness.state().view.grown, Some(0));
+    let rows = &harness.state().view.rows;
+    let (first, second) = (rows.bottom(0) - rows.top(0), rows.bottom(1) - rows.top(1));
+    assert!(first > 1.5 * second, "{first} is not two lines of {second}");
+    assert_eq!(rows.total(), first + second);
+}
+
+#[test]
+fn the_selected_line_layout_searches_the_transcription() {
+    let mut harness = searching(MUTS, "selected_search.rs", "borrowed");
+    choose_layout(&mut harness, "Selected line");
+    harness.get_by_label("Transcription only").click();
+    harness.run();
+    assert_eq!(harness.state().layout, Layout::SelectedLine);
+    harness.get_by_label("Next").click();
+    harness.run();
+    harness.get_by_label("2 of 2");
+    assert_eq!(selected(&harness), Some(2));
+    assert_eq!(harness.state().view.grown, Some(2));
 }
 
 #[test]
@@ -459,13 +617,11 @@ fn the_scope_picks_the_pane_searched() {
 #[test]
 fn searching_the_transcription_shows_a_hidden_pane() {
     let mut harness = searching(MUTS, "hidden.rs", "borrowed");
-    harness.get_by_label("Transcription").click();
-    harness.run();
-    assert!(!harness.state().show_transcription);
+    choose_layout(&mut harness, "Source");
     harness.get_by_label("No matches");
     harness.get_by_label("Transcription only").click();
     harness.run();
-    assert!(harness.state().show_transcription);
+    assert_eq!(harness.state().layout, Layout::SideBySide);
     harness.get_by_label("1 of 2");
 }
 
