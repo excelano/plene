@@ -1,0 +1,113 @@
+.\" Made from the program's options: PLENE_UPDATE_MAN=1 cargo test manual_page
+.\" Author: David M. Anderson
+.\" Built with AI assistance (Claude, Anthropic)
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH plene 1  plene "User Commands"
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.SH NAME
+plene \- Shows Rust source alongside an expanded transcription: the same code with abbreviations and symbols written out in words
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.SH SYNOPSIS
+\fBplene\fR [\fB\-\-color\fR] [\fB\-\-edition\fR] [\fB\-\-theme\fR] [\fB\-\-glossary\fR] [\fB\-\-keep\fR] [\fB\-\-expand\fR] [\fB\-\-expand\-all\fR] [\fB\-\-side\-by\-side\fR] [\fB\-\-expanded\fR] [\fB\-\-changed\-only\fR] [\fB\-\-lines\fR] [\fB\-\-dump\-glossary\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fB\-V\fR|\fB\-\-version\fR] [\fIFILE\fR] 
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.SH DESCRIPTION
+Shows Rust source alongside an expanded transcription: the same code with abbreviations and symbols written out in words
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.SH OPTIONS
+.TP
+\fB\-\-color\fR \fI<COLOR>\fR [default: auto]
+When to color output
+.br
+
+.br
+\fIPossible values:\fR
+.RS 14
+.IP \(bu 2
+auto
+.IP \(bu 2
+always
+.IP \(bu 2
+never
+.RE
+.TP
+\fB\-\-edition\fR \fI<EDITION>\fR [default: 2021]
+Rust edition to parse with
+.br
+
+.br
+\fIPossible values:\fR
+.RS 14
+.IP \(bu 2
+2015
+.IP \(bu 2
+2018
+.IP \(bu 2
+2021
+.IP \(bu 2
+2024
+.RE
+.TP
+\fB\-\-theme\fR \fI<THEME>\fR [default: dark]
+Terminal background the colors are chosen for
+.br
+
+.br
+\fIPossible values:\fR
+.RS 14
+.IP \(bu 2
+dark
+.IP \(bu 2
+light
+.RE
+.TP
+\fB\-\-glossary\fR \fI<PATH>\fR
+Glossary file whose entries override the built\-in glossary and the one in the config directory
+.TP
+\fB\-\-keep\fR \fI<CATEGORY>\fR
+Leave these categories as written instead of expanding them, comma\-separated: keywords, visibility, mutability, references, operators, ranges, patterns, lifetimes, bounds, flow, ends, macros. Replaces the config file\*(Aqs lists
+.TP
+\fB\-\-expand\fR \fI<CATEGORY>\fR
+Expand the categories that start off, comma\-separated: elision. Replaces the config file\*(Aqs lists, like \-\-keep
+.TP
+\fB\-\-expand\-all\fR
+Expand every category, those that start off included, ignoring the config file
+.TP
+\fB\-\-side\-by\-side\fR
+Show the source and its expansion in two columns
+.TP
+\fB\-\-expanded\fR
+Show only the expansion
+.TP
+\fB\-\-changed\-only\fR
+Show only lines the expansion changes, numbered with their source lines
+.TP
+\fB\-\-lines\fR \fI<START:END>\fR
+Show only these source lines, as START:END, counted from 1. Either end may be left out
+.TP
+\fB\-\-dump\-glossary\fR
+Print the glossary in effect, as a glossary file, and exit
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help
+.TP
+\fB\-V\fR, \fB\-\-version\fR
+Print version
+.TP
+[\fIFILE\fR]
+Rust source file, or `\-` to read stdin
+.SH FILES
+.TP
+.I ~/.config/plene/config.toml
+The categories to leave as written or to expand, unless the command line names them.
+.TP
+.I ~/.config/plene/glossary.toml
+Entries that override the built\-in glossary. \fBplene \-\-dump\-glossary\fR prints one to start from.
+.PP
+Both are under \fI$XDG_CONFIG_HOME\fR where that is set.
+.SH SEE ALSO
+.BR plene\-gui (1)

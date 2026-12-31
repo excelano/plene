@@ -8,6 +8,9 @@
 mod app;
 mod document;
 mod folding;
+#[cfg(test)]
+#[path = "../../plene/src/manual.rs"]
+mod manual;
 mod related;
 mod rows;
 mod search;
@@ -146,9 +149,31 @@ fn main() -> eframe::Result {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
+    use clap::CommandFactory;
     use plene_core::WindowLayout;
 
     use super::*;
+
+    const SECTIONS: &str = r#".SH FILES
+.TP
+.I ~/.config/plene/config.toml
+The layout and the Expand menu's choices, which the window saves here.
+.TP
+.I ~/.config/plene/glossary.toml
+Entries that override the built\-in glossary.
+.PP
+Both are under \fI$XDG_CONFIG_HOME\fR where that is set.
+.SH SEE ALSO
+.BR plene (1)
+"#;
+
+    #[test]
+    fn the_manual_page_is_current() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("plene-gui.1");
+        manual::assert_current(Args::command(), SECTIONS, &path);
+    }
 
     #[test]
     fn editions_parse_by_year() {

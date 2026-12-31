@@ -10,7 +10,7 @@ license.workspace = true
 repository.workspace = true
 homepage.workspace = true
 readme = "../../README.md"
-description = "A window showing Rust source beside its expanded transcription: the same code with abbreviations and symbols written out in words"
+description = "Window showing Rust source beside its expanded transcription: the same code with abbreviations and symbols written out in words"
 publish = false
 
 [dependencies]
@@ -28,6 +28,7 @@ rfd = "0.17"
 similar = { version = "2.7", default-features = false }
 
 [dev-dependencies]
+clap_mangen = "0.3"
 egui_kittest = "0.36"
 
 # The executable links libc and libgcc alone. The display stack, the graphics
@@ -50,6 +51,7 @@ assets = [
     ["target/release/plene-gui", "usr/bin/", "755"],
     ["../../packaging/linux/plene-gui.desktop", "usr/share/applications/", "644"],
     ["../../packaging/linux/plene-gui.svg", "usr/share/icons/hicolor/scalable/apps/", "644"],
+    ["plene-gui.1", "usr/share/man/man1/", "644"],
     ["../../README.md", "usr/share/doc/plene-gui/README.md", "644"],
     ["../../LICENSE", "usr/share/doc/plene-gui/copyright", "644"],
 ]

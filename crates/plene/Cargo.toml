@@ -18,6 +18,9 @@ clap = { version = "4.6", features = ["derive"] }
 plene-core.workspace = true
 unicode-width = "0.2"
 
+[dev-dependencies]
+clap_mangen = "0.3"
+
 [package.metadata.deb]
 maintainer = "David M. Anderson <david.anderson@excelano.com>"
 extended-description = """
@@ -31,6 +34,7 @@ priority = "optional"
 depends = "libc6, libgcc-s1"
 assets = [
     ["target/release/plene", "usr/bin/", "755"],
+    ["plene.1", "usr/share/man/man1/", "644"],
     ["../../README.md", "usr/share/doc/plene/README.md", "644"],
     ["../../LICENSE", "usr/share/doc/plene/copyright", "644"],
 ]

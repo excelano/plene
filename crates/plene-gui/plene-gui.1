@@ -1,0 +1,70 @@
+.\" Made from the program's options: PLENE_UPDATE_MAN=1 cargo test manual_page
+.\" Author: David M. Anderson
+.\" Built with AI assistance (Claude, Anthropic)
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH plene-gui 1  plene-gui "User Commands"
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.SH NAME
+plene\-gui \- Shows Rust source beside an expanded transcription: the same code with abbreviations and symbols written out in words
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.SH SYNOPSIS
+\fBplene\-gui\fR [\fB\-\-edition\fR] [\fB\-\-glossary\fR] [\fB\-\-keep\fR] [\fB\-\-expand\fR] [\fB\-\-expand\-all\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fB\-V\fR|\fB\-\-version\fR] [\fIFILE\fR] 
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.SH DESCRIPTION
+Shows Rust source beside an expanded transcription: the same code with abbreviations and symbols written out in words
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.SH OPTIONS
+.TP
+\fB\-\-edition\fR \fI<EDITION>\fR [default: 2021]
+Rust edition to parse with
+.br
+
+.br
+\fIPossible values:\fR
+.RS 14
+.IP \(bu 2
+2015
+.IP \(bu 2
+2018
+.IP \(bu 2
+2021
+.IP \(bu 2
+2024
+.RE
+.TP
+\fB\-\-glossary\fR \fI<PATH>\fR
+Glossary file whose entries override the built\-in glossary and the one in the config directory
+.TP
+\fB\-\-keep\fR \fI<CATEGORY>\fR
+Leave these categories as written instead of expanding them, comma\-separated: keywords, visibility, mutability, references, operators, ranges, patterns, lifetimes, bounds, flow, ends, macros. Replaces the config file\*(Aqs lists for this run, and the window\*(Aqs changes are not saved
+.TP
+\fB\-\-expand\fR \fI<CATEGORY>\fR
+Expand the categories that start off, comma\-separated: elision. Replaces the config file\*(Aqs lists for this run, like \-\-keep
+.TP
+\fB\-\-expand\-all\fR
+Expand every category, those that start off included, ignoring the config file for this run
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help
+.TP
+\fB\-V\fR, \fB\-\-version\fR
+Print version
+.TP
+[\fIFILE\fR]
+Rust source file to open
+.SH FILES
+.TP
+.I ~/.config/plene/config.toml
+The layout and the Expand menu's choices, which the window saves here.
+.TP
+.I ~/.config/plene/glossary.toml
+Entries that override the built\-in glossary.
+.PP
+Both are under \fI$XDG_CONFIG_HOME\fR where that is set.
+.SH SEE ALSO
+.BR plene (1)

@@ -3,6 +3,8 @@
 
 #![forbid(unsafe_code)]
 
+#[cfg(test)]
+mod manual;
 mod render;
 
 use std::io::{self, Read, Write};
@@ -197,5 +199,31 @@ fn read_source(path: &Path) -> Result<String, String> {
         Ok(source)
     } else {
         std::fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::CommandFactory;
+
+    use super::*;
+
+    const SECTIONS: &str = r#".SH FILES
+.TP
+.I ~/.config/plene/config.toml
+The categories to leave as written or to expand, unless the command line names them.
+.TP
+.I ~/.config/plene/glossary.toml
+Entries that override the built\-in glossary. \fBplene \-\-dump\-glossary\fR prints one to start from.
+.PP
+Both are under \fI$XDG_CONFIG_HOME\fR where that is set.
+.SH SEE ALSO
+.BR plene\-gui (1)
+"#;
+
+    #[test]
+    fn the_manual_page_is_current() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("plene.1");
+        manual::assert_current(Args::command(), SECTIONS, &path);
     }
 }

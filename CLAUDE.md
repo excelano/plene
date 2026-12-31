@@ -22,6 +22,7 @@ what is expanded, how, and why the glossary reads as it does.
     cargo llvm-cov --workspace --summary-only                 # then read the uncovered lines:
     cargo llvm-cov report --workspace --text | grep -E '^\s+[0-9]+\|\s+0\|'
     INSTA_UPDATE=always cargo test --workspace                # rewrite snapshots, then git diff them
+    PLENE_UPDATE_MAN=1 cargo test manual_page                 # rewrite the manual pages after an option changes
     cargo run -p plene-core --example dump_tree -- file.rs    # the syntax tree, for role work
 
 The smoke test reads every `.rs` file under the colon-separated directories in
