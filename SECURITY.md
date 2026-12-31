@@ -12,7 +12,7 @@ The latest release receives security fixes. Older versions are not supported. A 
 
 ## What plene can access
 
-plene reads the Rust source it is given, from a file or from standard input; `plene/config.toml` in the config directory (`$XDG_CONFIG_HOME`, or `~/.config`) when it exists and the command line does not say which categories to keep; and up to two glossary files: `plene/glossary.toml` in the same directory when it exists, and the file named with `--glossary`. It parses that source and writes a transcription to standard output. It does not compile, expand or run the code it reads, and it opens no other files.
+plene reads the Rust source it is given, from a file or from standard input; `plene/config.toml` in the config directory (`$XDG_CONFIG_HOME`, or `~/.config`) when it exists and the command line does not say which categories to keep; and up to two glossary files: `plene/glossary.toml` in the same directory when it exists, and the file named with `--glossary`. It parses that source and writes a transcription to standard output. It does not compile, expand or run the code it reads, and it opens no other files. The window, `plene-gui`, looks at the open file's modified time and size once a second and reads it again when they change. On Linux it asks the desktop portal, over the session's D-Bus, whether the desktop is light or dark.
 
 The source is untrusted as far as the terminal is concerned. Control characters other than tab, which could move the cursor or restyle the screen, and the Unicode bidirectional controls, which could show code in a different order from the order it compiles in, are written as Rust escapes such as `\u{1b}` and `\u{202e}` rather than passed to the terminal.
 
