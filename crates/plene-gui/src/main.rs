@@ -125,7 +125,14 @@ fn main() -> eframe::Result {
             .with_app_id("plene-gui"),
         ..Default::default()
     };
-    eframe::run_native("plene", options, Box::new(|_| Ok(Box::new(app))))
+    eframe::run_native(
+        "plene",
+        options,
+        Box::new(|cc| {
+            portal_theme::follow(&cc.egui_ctx);
+            Ok(Box::new(app))
+        }),
+    )
 }
 
 #[cfg(test)]
