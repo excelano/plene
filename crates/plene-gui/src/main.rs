@@ -16,7 +16,7 @@ mod text;
 use std::path::PathBuf;
 
 use clap::{Parser, ValueEnum};
-use eframe::egui::ViewportBuilder;
+use eframe::egui::{IconData, ViewportBuilder};
 use plene_core::{Category, Config, Edition, Glossary};
 
 use app::{App, Settings};
@@ -110,6 +110,13 @@ fn settings(
     }
 }
 
+/// The window's icon, which eframe replaces with egui's own when a window names none. A
+/// Wayland desktop ignores it and finds the icon through the desktop entry.
+fn window_icon() -> IconData {
+    eframe::icon_data::from_png_bytes(include_bytes!("../../../packaging/plene-gui.png"))
+        .expect("the built-in icon is a PNG")
+}
+
 // Opening the window needs a display, so these lines run by hand, never in a test.
 fn main() -> eframe::Result {
     let args = Args::parse();
@@ -122,7 +129,8 @@ fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: ViewportBuilder::default()
             .with_inner_size([1200.0, 800.0])
-            .with_app_id("plene-gui"),
+            .with_app_id("plene-gui")
+            .with_icon(window_icon()),
         ..Default::default()
     };
     eframe::run_native(
@@ -150,6 +158,19 @@ mod tests {
             let args = Args::try_parse_from(["plene-gui", "--edition", year]).unwrap();
             assert_eq!(Edition::from(args.edition), edition);
         }
+    }
+
+    #[test]
+    fn the_window_icon_is_the_drawing_with_clear_corners() {
+        let icon = window_icon();
+        assert_eq!((icon.width, icon.height), (256, 256));
+        let pixel = |x: usize, y: usize| &icon.rgba[(y * 256 + x) * 4..][..4];
+        assert_eq!(pixel(0, 0)[3], 0, "outside the rounded corner");
+        assert_eq!(
+            pixel(180, 66),
+            [0xc6, 0x78, 0xdd, 0xff],
+            "the first long bar"
+        );
     }
 
     fn parsed(args: &[&str]) -> Args {
