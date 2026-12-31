@@ -2635,6 +2635,7 @@ dependencies = [
  "plene-core",
  "portal-theme",
  "rfd",
+ "similar",
 ]
 
 [[package]]

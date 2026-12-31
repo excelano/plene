@@ -8,15 +8,16 @@ use std::mem;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::time::{Duration, SystemTime};
 
 use eframe::egui::{
-    Align, Align2, Button, CentralPanel, Color32, FontId, Key, KeyboardShortcut, Modifiers,
-    OpenUrl, Panel, Pos2, Rect, RichText, ScrollArea, Sense, Shape, Stroke, TextEdit, Ui, Vec2,
-    ViewportCommand,
+    Align, Align2, Button, CentralPanel, Color32, Context, FontId, Key, KeyboardShortcut,
+    Modifiers, OpenUrl, Panel, Pos2, Rect, RichText, ScrollArea, Sense, Shape, Stroke, TextEdit,
+    Ui, Vec2, ViewportCommand,
 };
 use plene_core::{Category, Config, Edition, Glossary, Role, Span};
 
-use crate::document::Document;
+use crate::document::{Document, Moves};
 use crate::folding::{Folding, folds_opening_at};
 use crate::related::Related;
 use crate::rows::Rows;
@@ -26,6 +27,8 @@ use crate::text::{FONT_SIZE, Side, combine, layout_job, span_at, span_index_at};
 const OPEN: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::O);
 /// What every reference link in the built-in glossary starts with, left off the hover card.
 const REFERENCE: &str = "https://doc.rust-lang.org/reference/";
+/// How often the open file is looked at for changes on disk.
+const FILE_CHECK_INTERVAL: Duration = Duration::from_secs(1);
 const FIND: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::F);
 /// Space between a pane's line numbers and its text, and between the two panes.
 const GAP: f32 = 16.0;
@@ -122,6 +125,11 @@ struct View {
     rows: Rows,
     selected: Option<usize>,
     in_view: Range<usize>,
+    /// How much of the first row in view is scrolled out above it.
+    top_cut: f32,
+    /// The document row to put at the top on the next frame, and how much of it to
+    /// scroll out.
+    return_to: Option<(usize, f32)>,
     /// The selected row is to be scrolled into view on the next frame.
     reveal: bool,
     folding: Folding,
@@ -165,6 +173,18 @@ impl View {
             let at = shown.partition_point(|row| *row <= selected);
             self.selected = at.checked_sub(1).map(|at| shown[at]);
         }
+    }
+
+    /// `before` has become `document` on disk: the selection, the folds and the first
+    /// row in view go where their lines went.
+    fn follow(&mut self, before: &Document, document: &Document) {
+        let moves = Moves::between(before, document);
+        self.return_to = Some((moves.nearest(self.top_row()), self.top_cut));
+        self.folding = self
+            .folding
+            .carried_over(&before.folds, &document.folds, |row| moves.row(row));
+        self.selected = self.selected.and_then(|row| moves.row(row));
+        self.find_shown_again(document);
     }
 
     /// The first document row in view.
@@ -239,6 +259,30 @@ impl App {
         }
     }
 
+    /// Reads the open file again if it changed on disk. One that cannot be read is
+    /// reported and tried again, with the text last read still shown.
+    fn follow_file(&mut self, ctx: &Context) {
+        let Some(document) = &mut self.document else {
+            return;
+        };
+        if !document.changed_on_disk(SystemTime::now()) {
+            return;
+        }
+        match document.reload(self.edition, &self.glossary.without(&self.kept)) {
+            Ok(before) => {
+                self.open_error = None;
+                if let Some(before) = before {
+                    self.view.follow(&before, document);
+                    self.search.mark_stale();
+                    self.related.clear();
+                    // The search bar is drawn before the matches are found again.
+                    ctx.request_repaint();
+                }
+            }
+            Err(error) => self.open_error = Some(error),
+        }
+    }
+
     fn pick_file(&mut self) {
         if let Some(path) = (self.picker)() {
             self.open(&path);
@@ -246,6 +290,8 @@ impl App {
     }
 
     pub fn show(&mut self, ui: &mut Ui) {
+        self.follow_file(ui.ctx());
+        ui.ctx().request_repaint_after(FILE_CHECK_INTERVAL);
         let dropped = ui.input(|input| {
             input
                 .raw
@@ -596,156 +642,155 @@ impl App {
             view.grown = grown;
         }
         let mut fold_toggled = false;
-        ScrollArea::vertical()
-            .auto_shrink(false)
-            .show_viewport(ui, |ui, viewport| {
-                let rows = &view.rows;
-                let (area, response) = ui
-                    .allocate_exact_size(Vec2::new(columns.width(), rows.total()), Sense::click());
-                let click = response
-                    .clicked()
-                    .then(|| response.interact_pointer_pos())
-                    .flatten();
-                let mut marker_clicked = None;
-                if let Some(pointer) = click {
-                    view.selected = rows.row_at(pointer.y - area.min.y).map(|at| shown[at]);
-                    let marker = columns.number_end(Side::Source)..columns.text_start(Side::Source);
-                    marker_clicked = view
-                        .selected
-                        .filter(|_| marker.contains(&(pointer.x - area.min.x)));
+        let mut scroll_area = ScrollArea::vertical().auto_shrink(false);
+        if let Some((row, cut)) = view.return_to.take() {
+            let at = shown.partition_point(|shown| *shown < row);
+            scroll_area = scroll_area.vertical_scroll_offset(view.rows.top(at) + cut);
+        }
+        scroll_area.show_viewport(ui, |ui, viewport| {
+            let rows = &view.rows;
+            let (area, response) =
+                ui.allocate_exact_size(Vec2::new(columns.width(), rows.total()), Sense::click());
+            let click = response
+                .clicked()
+                .then(|| response.interact_pointer_pos())
+                .flatten();
+            let mut marker_clicked = None;
+            if let Some(pointer) = click {
+                view.selected = rows.row_at(pointer.y - area.min.y).map(|at| shown[at]);
+                let marker = columns.number_end(Side::Source)..columns.text_start(Side::Source);
+                marker_clicked = view
+                    .selected
+                    .filter(|_| marker.contains(&(pointer.x - area.min.x)));
+            }
+            let mut clicked_span = None;
+            let row_rect = |at: usize| {
+                Rect::from_min_max(
+                    area.min + Vec2::new(0.0, rows.top(at)),
+                    area.min + Vec2::new(columns.width(), rows.bottom(at)),
+                )
+            };
+            if reveal
+                && let Some(row) = view.selected
+                && let Ok(at) = shown.binary_search(&row)
+            {
+                ui.scroll_to_rect(row_rect(at), None);
+            }
+            view.in_view = rows.visible(viewport.min.y, viewport.max.y);
+            view.top_cut = viewport.min.y - rows.top(view.in_view.start);
+            for (pressed, direction) in [(page_up, -1.0), (page_down, 1.0)] {
+                if !pressed {
+                    continue;
                 }
-                let mut clicked_span = None;
-                let row_rect = |at: usize| {
-                    Rect::from_min_max(
-                        area.min + Vec2::new(0.0, rows.top(at)),
-                        area.min + Vec2::new(columns.width(), rows.bottom(at)),
-                    )
-                };
-                if reveal
-                    && let Some(row) = view.selected
-                    && let Ok(at) = shown.binary_search(&row)
-                {
-                    ui.scroll_to_rect(row_rect(at), None);
-                }
-                view.in_view = rows.visible(viewport.min.y, viewport.max.y);
-                for (pressed, direction) in [(page_up, -1.0), (page_down, 1.0)] {
-                    if !pressed {
+                let mut distance = direction * viewport.height();
+                let from = view.selected.and_then(|row| shown.binary_search(&row).ok());
+                if let Some(from) = from {
+                    let to = rows.nearest_row(rows.top(from) + distance);
+                    view.selected = Some(shown[to]);
+                    if !view.in_view.contains(&from) {
+                        ui.scroll_to_rect(row_rect(to), Some(Align::Center));
                         continue;
                     }
-                    let mut distance = direction * viewport.height();
-                    let from = view.selected.and_then(|row| shown.binary_search(&row).ok());
-                    if let Some(from) = from {
-                        let to = rows.nearest_row(rows.top(from) + distance);
-                        view.selected = Some(shown[to]);
-                        if !view.in_view.contains(&from) {
-                            ui.scroll_to_rect(row_rect(to), Some(Align::Center));
-                            continue;
-                        }
-                        distance = rows.top(to) - rows.top(from);
-                    }
-                    ui.scroll_with_delta(Vec2::new(0.0, -distance));
+                    distance = rows.top(to) - rows.top(from);
                 }
-                for at in view.in_view.clone() {
-                    let row = shown[at];
-                    let top = area.min + Vec2::new(0.0, rows.top(at));
-                    if view.selected == Some(row) {
-                        let band = visuals.selection.bg_fill.gamma_multiply(SELECTION_ALPHA);
-                        ui.painter().rect_filled(row_rect(at), 0.0, band);
+                ui.scroll_with_delta(Vec2::new(0.0, -distance));
+            }
+            for at in view.in_view.clone() {
+                let row = shown[at];
+                let top = area.min + Vec2::new(0.0, rows.top(at));
+                if view.selected == Some(row) {
+                    let band = visuals.selection.bg_fill.gamma_multiply(SELECTION_ALPHA);
+                    ui.painter().rect_filled(row_rect(at), 0.0, band);
+                }
+                let opening = folds_opening_at(&document.folds, row);
+                let folded = opening.iter().find(|fold| view.folding.is_folded(fold));
+                if !opening.is_empty() {
+                    let centre = top
+                        + Vec2::new(
+                            columns.number_end(Side::Source) + GAP / 2.0,
+                            row_height / 2.0,
+                        );
+                    fold_marker(ui, centre, folded.is_some(), visuals.weak_text_color());
+                }
+                let stacked = layout == Layout::SelectedLine;
+                let cells: &[Side] =
+                    if layout == Layout::SideBySide || stacked && view.grown == Some(row) {
+                        &[Side::Source, Side::Transcription]
+                    } else {
+                        &[Side::Source]
+                    };
+                let mut below = 0.0;
+                for &side in cells {
+                    let top = top + Vec2::new(0.0, below);
+                    let (pane, number) = if stacked && side == Side::Transcription {
+                        (Side::Source, "»".to_string())
+                    } else {
+                        (side, (row + 1).to_string())
+                    };
+                    ui.painter().text(
+                        top + Vec2::new(columns.number_end(pane), 0.0),
+                        Align2::RIGHT_TOP,
+                        number,
+                        font.clone(),
+                        visuals.weak_text_color(),
+                    );
+                    let marks = combine(search.marks(row, side), related.marks(lines, row, side));
+                    let job = layout_job(&lines[row], side, column, &visuals, &marks);
+                    let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
+                    let rect = Rect::from_min_size(
+                        top + Vec2::new(columns.text_start(pane), 0.0),
+                        galley.size(),
+                    );
+                    if let Some(pointer) = click
+                        && rect.contains(pointer)
+                    {
+                        clicked_span =
+                            span_index_at(&galley, &lines[row], side, pointer - rect.min)
+                                .map(|span| (row, span));
                     }
-                    let opening = folds_opening_at(&document.folds, row);
-                    let folded = opening.iter().find(|fold| view.folding.is_folded(fold));
-                    if !opening.is_empty() {
-                        let centre = top
-                            + Vec2::new(
-                                columns.number_end(Side::Source) + GAP / 2.0,
-                                row_height / 2.0,
-                            );
-                        fold_marker(ui, centre, folded.is_some(), visuals.weak_text_color());
+                    if let Some(pointer) = ui.ctx().pointer_hover_pos()
+                        && rect.contains(pointer)
+                        && let Some(span) = span_at(&galley, &lines[row], side, pointer - rect.min)
+                        && let Some(role) = span.role
+                    {
+                        ui.interact(rect, ui.id().with((row, side)), Sense::hover())
+                            .on_hover_ui_at_pointer(|ui| hover(ui, span, role, glossary));
                     }
-                    let stacked = layout == Layout::SelectedLine;
-                    let cells: &[Side] =
-                        if layout == Layout::SideBySide || stacked && view.grown == Some(row) {
-                            &[Side::Source, Side::Transcription]
-                        } else {
-                            &[Side::Source]
-                        };
-                    let mut below = 0.0;
-                    for &side in cells {
-                        let top = top + Vec2::new(0.0, below);
-                        let (pane, number) = if stacked && side == Side::Transcription {
-                            (Side::Source, "»".to_string())
-                        } else {
-                            (side, (row + 1).to_string())
-                        };
+                    if let Some(fold) = folded
+                        && let Some(last) = galley.rows.last()
+                    {
+                        let hidden = fold.last - fold.first;
+                        let end = rect.min + Vec2::new(last.rect().max.x, last.rect().min.y);
                         ui.painter().text(
-                            top + Vec2::new(columns.number_end(pane), 0.0),
-                            Align2::RIGHT_TOP,
-                            number,
+                            end + Vec2::new(char_width, 0.0),
+                            Align2::LEFT_TOP,
+                            format!("… {hidden} {}", if hidden == 1 { "line" } else { "lines" }),
                             font.clone(),
                             visuals.weak_text_color(),
                         );
-                        let marks =
-                            combine(search.marks(row, side), related.marks(lines, row, side));
-                        let job = layout_job(&lines[row], side, column, &visuals, &marks);
-                        let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
-                        let rect = Rect::from_min_size(
-                            top + Vec2::new(columns.text_start(pane), 0.0),
-                            galley.size(),
-                        );
-                        if let Some(pointer) = click
-                            && rect.contains(pointer)
-                        {
-                            clicked_span =
-                                span_index_at(&galley, &lines[row], side, pointer - rect.min)
-                                    .map(|span| (row, span));
-                        }
-                        if let Some(pointer) = ui.ctx().pointer_hover_pos()
-                            && rect.contains(pointer)
-                            && let Some(span) =
-                                span_at(&galley, &lines[row], side, pointer - rect.min)
-                            && let Some(role) = span.role
-                        {
-                            ui.interact(rect, ui.id().with((row, side)), Sense::hover())
-                                .on_hover_ui_at_pointer(|ui| hover(ui, span, role, glossary));
-                        }
-                        if let Some(fold) = folded
-                            && let Some(last) = galley.rows.last()
-                        {
-                            let hidden = fold.last - fold.first;
-                            let end = rect.min + Vec2::new(last.rect().max.x, last.rect().min.y);
-                            ui.painter().text(
-                                end + Vec2::new(char_width, 0.0),
-                                Align2::LEFT_TOP,
-                                format!(
-                                    "… {hidden} {}",
-                                    if hidden == 1 { "line" } else { "lines" }
-                                ),
-                                font.clone(),
-                                visuals.weak_text_color(),
-                            );
-                        }
-                        if stacked {
-                            below += galley.size().y.max(row_height);
-                        }
-                        ui.painter().galley(rect.min, galley, visuals.text_color());
                     }
-                }
-                if let Some(row) = marker_clicked {
-                    fold_toggled = view.folding.toggle_at(&document.folds, row);
-                }
-                if click.is_some() {
-                    match clicked_span {
-                        Some((row, span)) => related.select(lines, row, span),
-                        None => related.clear(),
+                    if stacked {
+                        below += galley.size().y.max(row_height);
                     }
-                    if ui.input(|input| input.modifiers.command)
-                        && let Some((row, span)) = clicked_span
-                        && let Some(url) = reference_url(&lines[row].spans[span], glossary)
-                    {
-                        ui.ctx().open_url(OpenUrl::new_tab(url));
-                    }
+                    ui.painter().galley(rect.min, galley, visuals.text_color());
                 }
-            });
+            }
+            if let Some(row) = marker_clicked {
+                fold_toggled = view.folding.toggle_at(&document.folds, row);
+            }
+            if click.is_some() {
+                match clicked_span {
+                    Some((row, span)) => related.select(lines, row, span),
+                    None => related.clear(),
+                }
+                if ui.input(|input| input.modifiers.command)
+                    && let Some((row, span)) = clicked_span
+                    && let Some(url) = reference_url(&lines[row].spans[span], glossary)
+                {
+                    ui.ctx().open_url(OpenUrl::new_tab(url));
+                }
+            }
+        });
         if fold_toggled {
             view.find_shown_again(document);
         }

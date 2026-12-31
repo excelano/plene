@@ -3,9 +3,10 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::{Duration, SystemTime};
 
 use eframe::egui::accesskit::Role as NodeRole;
-use eframe::egui::{DroppedFile, Key, Modifiers, Pos2, Vec2};
+use eframe::egui::{DroppedFile, Key, Modifiers, Pos2, Vec2, ViewportId};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 
@@ -1482,4 +1483,120 @@ fn changed_only_holds_across_the_files_opened() {
     harness.input_mut().dropped_files = vec![Arc::new(Dropped(dropped))];
     harness.run();
     assert_eq!(shown(&harness), [1, 4, 7]);
+}
+
+/// Replaces an open file's contents as an editor's save would, a while ago, so that it
+/// has settled.
+fn save_over(harness: &mut Harness<'_, App>, name: &str, contents: impl AsRef<[u8]>) {
+    let path = std::env::temp_dir().join("plene-gui-tests").join(name);
+    std::fs::write(&path, contents).unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_modified(SystemTime::now() - Duration::from_secs(10))
+        .unwrap();
+    harness.run();
+}
+
+#[test]
+fn a_file_saved_over_is_read_again_and_the_selection_follows_its_line() {
+    let mut harness = numbered(5, "reload.rs", WIDE);
+    press(&mut harness, Key::ArrowDown, 3);
+    assert_eq!(selected(&harness), Some(2));
+    save_over(
+        &mut harness,
+        "reload.rs",
+        "use a;\nuse b;\nfn f0() {}\nfn f1() {}\nfn f2() {}\n",
+    );
+    assert_eq!(shown(&harness).len(), 5);
+    assert_eq!(rendered(&harness, "use"), "use");
+    assert_eq!(selected(&harness), Some(4));
+}
+
+#[test]
+fn an_edited_line_stays_selected_and_a_deleted_one_does_not() {
+    let mut harness = numbered(3, "reload_edit.rs", WIDE);
+    press(&mut harness, Key::ArrowDown, 2);
+    save_over(
+        &mut harness,
+        "reload_edit.rs",
+        "fn f0() {}\nfn renamed() {}\nfn f2() {}\n",
+    );
+    assert_eq!(selected(&harness), Some(1));
+    save_over(&mut harness, "reload_edit.rs", "fn f0() {}\nfn f2() {}\n");
+    assert_eq!(selected(&harness), None);
+}
+
+#[test]
+fn a_reload_keeps_the_lines_in_view_where_they_were() {
+    let mut harness = numbered(200, "reload_scroll.rs", WIDE);
+    press(&mut harness, Key::PageDown, 3);
+    let top = harness.state().view.top_row();
+    let cut = harness.state().view.top_cut;
+    assert!(top > 0);
+    let source: String = (0..200).map(|n| format!("fn f{n}() {{}}\n")).collect();
+    save_over(
+        &mut harness,
+        "reload_scroll.rs",
+        format!("{}{source}", "use a;\n".repeat(10)),
+    );
+    assert_eq!(harness.state().view.top_row(), top + 10);
+    let after = harness.state().view.top_cut;
+    assert!((after - cut).abs() < 0.5, "{cut} then {after}");
+}
+
+#[test]
+fn folds_follow_their_bodies_through_a_reload() {
+    let mut harness = opened(FOLDABLE, "reload_folds.rs", WIDE);
+    fold_functions(&mut harness);
+    let edited = format!("use a;\n{}", FOLDABLE.replace("x;", "x;\n        z;"));
+    save_over(&mut harness, "reload_folds.rs", edited);
+    assert_eq!(shown(&harness), [0, 1, 2, 6, 9, 10]);
+}
+
+#[test]
+fn a_reload_searches_the_new_text_and_clears_the_marks() {
+    let mut harness = searching(MUTS, "reload_search.rs", "&mut");
+    harness.get_by_label("1 of 2");
+    let document = harness.state_mut().document.take().unwrap();
+    harness.state_mut().related.select(&document.lines, 0, 0);
+    harness.state_mut().related.select(&document.lines, 0, 2);
+    harness.state_mut().document = Some(document);
+    assert!(harness.state().related.count() > 0);
+    save_over(&mut harness, "reload_search.rs", "fn a(x: &mut u8) {}\n");
+    harness.get_by_label("1 of 1");
+    assert_eq!(harness.state().related.count(), 0);
+}
+
+#[test]
+fn a_reload_that_fails_is_reported_and_keeps_the_text_until_one_works() {
+    let source = "fn f0() {}\nfn f1() {}\n";
+    let mut harness = numbered(2, "reload_fails.rs", WIDE);
+    save_over(&mut harness, "reload_fails.rs", b"\xff\xfe");
+    harness.get_by_label_contains("reload_fails.rs: ");
+    assert_eq!(shown(&harness).len(), 2);
+    save_over(&mut harness, "reload_fails.rs", source);
+    assert!(
+        harness
+            .query_by_label_contains("reload_fails.rs: ")
+            .is_none()
+    );
+    assert_eq!(shown(&harness).len(), 2);
+}
+
+#[test]
+fn a_file_that_is_deleted_stays_shown() {
+    let mut harness = numbered(2, "reload_deleted.rs", WIDE);
+    std::fs::remove_file(std::env::temp_dir().join("plene-gui-tests/reload_deleted.rs")).unwrap();
+    harness.run();
+    assert_eq!(shown(&harness).len(), 2);
+    assert!(harness.state().open_error.is_none());
+}
+
+#[test]
+fn an_open_file_is_looked_at_again_without_input() {
+    let harness = numbered(2, "reload_poll.rs", WIDE);
+    let window = &harness.output().viewport_output[&ViewportId::ROOT];
+    assert!(window.repaint_delay <= FILE_CHECK_INTERVAL);
 }

@@ -12,6 +12,8 @@ eframe = "0.36"
 plene-core = { path = "../../crates/plene-core" }
 # plene-gui's app module opens files through rfd.
 rfd = "0.17"
+# plene-gui's document module follows lines through similar.
+similar = { version = "2.7", default-features = false }
 egui_kittest = { version = "0.36", features = ["wgpu"] }
 
 [workspace]

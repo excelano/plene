@@ -67,6 +67,27 @@ impl Folding {
         true
     }
 
+    /// The same bodies folded once `before` has become `after`. A body is known by the
+    /// row it opens on, which `row` finds in the new text, and its place among the
+    /// bodies that open there.
+    pub fn carried_over(
+        &self,
+        before: &[Fold],
+        after: &[Fold],
+        row: impl Fn(usize) -> Option<usize>,
+    ) -> Folding {
+        let carry = |fold: &Fold| {
+            let place = folds_opening_at(before, fold.first)
+                .iter()
+                .position(|opening| opening == fold)?;
+            let opening = folds_opening_at(after, row(fold.first)?);
+            opening.get(place).copied()
+        };
+        Folding {
+            folded: self.folded.iter().filter_map(carry).collect(),
+        }
+    }
+
     /// Unfolds whatever hides `row`, and says whether anything did.
     pub fn reveal(&mut self, row: usize) -> bool {
         let before = self.folded.len();
@@ -178,6 +199,19 @@ mod tests {
         );
         folding.unfold_all();
         assert!(folding.is_empty());
+    }
+
+    #[test]
+    fn a_folded_body_is_carried_to_where_it_opens_now() {
+        let before = [fold(0, 3, false), fold(0, 2, true), fold(4, 6, true)];
+        let after = [fold(1, 9, false), fold(1, 8, true)];
+        let mut folding = Folding::default();
+        folding.toggle(fold(0, 2, true));
+        folding.toggle(fold(4, 6, true));
+        let carried = folding.carried_over(&before, &after, |row| (row == 0).then_some(1));
+        assert_eq!(carried.folded, HashSet::from([fold(1, 8, true)]));
+        let gone = folding.carried_over(&before, &[], Some);
+        assert!(gone.is_empty());
     }
 
     #[test]

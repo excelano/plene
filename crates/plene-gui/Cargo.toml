@@ -24,6 +24,8 @@ portal-theme = "0.1"
 # Defaults are `xdg-portal` and `wayland`, both pure Rust. The `gtk3` feature
 # links C through gtk-sys and stays off.
 rfd = "0.17"
+# Finds where each line went when the open file changes on disk.
+similar = { version = "2.7", default-features = false }
 
 [dev-dependencies]
 egui_kittest = "0.36"
