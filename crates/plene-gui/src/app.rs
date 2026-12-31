@@ -10,8 +10,8 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use eframe::egui::{
-    Align2, Button, CentralPanel, Color32, FontId, Key, KeyboardShortcut, Modifiers, OpenUrl,
-    Panel, Pos2, Rect, RichText, ScrollArea, Sense, Shape, Stroke, TextEdit, Ui, Vec2,
+    Align, Align2, Button, CentralPanel, Color32, FontId, Key, KeyboardShortcut, Modifiers,
+    OpenUrl, Panel, Pos2, Rect, RichText, ScrollArea, Sense, Shape, Stroke, TextEdit, Ui, Vec2,
     ViewportCommand,
 };
 use plene_core::{Category, Config, Edition, Glossary, Role, Span};
@@ -505,8 +505,8 @@ impl App {
     }
 
     /// The rows in view, laid out by `layout`, each pane with the line number. A click
-    /// selects a row; the arrow keys move the selection and Page Up and Page Down scroll
-    /// by the height of the view.
+    /// selects a row; the arrow keys move the selection, and Page Up and Page Down move it
+    /// and the view by the height of the view.
     fn show_rows(
         ui: &mut Ui,
         document: &Document,
@@ -627,12 +627,24 @@ impl App {
                 {
                     ui.scroll_to_rect(row_rect(at), None);
                 }
-                for (pressed, direction) in [(page_up, 1.0), (page_down, -1.0)] {
-                    if pressed {
-                        ui.scroll_with_delta(Vec2::new(0.0, direction * viewport.height()));
-                    }
-                }
                 view.in_view = rows.visible(viewport.min.y, viewport.max.y);
+                for (pressed, direction) in [(page_up, -1.0), (page_down, 1.0)] {
+                    if !pressed {
+                        continue;
+                    }
+                    let mut distance = direction * viewport.height();
+                    let from = view.selected.and_then(|row| shown.binary_search(&row).ok());
+                    if let Some(from) = from {
+                        let to = rows.nearest_row(rows.top(from) + distance);
+                        view.selected = Some(shown[to]);
+                        if !view.in_view.contains(&from) {
+                            ui.scroll_to_rect(row_rect(to), Some(Align::Center));
+                            continue;
+                        }
+                        distance = rows.top(to) - rows.top(from);
+                    }
+                    ui.scroll_with_delta(Vec2::new(0.0, -distance));
+                }
                 for at in view.in_view.clone() {
                     let row = shown[at];
                     let top = area.min + Vec2::new(0.0, rows.top(at));

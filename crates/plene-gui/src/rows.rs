@@ -56,6 +56,18 @@ impl Rows {
         (y >= 0.0 && row + 1 < self.tops.len()).then_some(row)
     }
 
+    /// The row whose top is nearest to height `y`. There must be a row.
+    pub fn nearest_row(&self, y: f32) -> usize {
+        let last = self.tops.len() - 2;
+        let below = self.tops[..=last].partition_point(|top| *top < y).min(last);
+        let above = below.saturating_sub(1);
+        if y - self.tops[above] < self.tops[below] - y {
+            above
+        } else {
+            below
+        }
+    }
+
     /// The rows that overlap the band from `from` to `to`.
     pub fn visible(&self, from: f32, to: f32) -> Range<usize> {
         let count = self.tops.len().saturating_sub(1);
@@ -100,6 +112,16 @@ mod tests {
         assert_eq!(rows.row_at(59.9), Some(2));
         assert_eq!(rows.row_at(60.0), None);
         assert_eq!(rows.row_at(-1.0), None);
+    }
+
+    #[test]
+    fn the_nearest_row_is_by_its_top() {
+        let rows = measured(&[10.0, 30.0, 20.0]);
+        assert_eq!(
+            [-5.0, 4.0, 6.0, 10.0, 24.0, 26.0, 90.0].map(|y| rows.nearest_row(y)),
+            [0, 0, 1, 1, 1, 2, 2]
+        );
+        assert_eq!(measured(&[10.0]).nearest_row(50.0), 0);
     }
 
     #[test]

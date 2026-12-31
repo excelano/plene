@@ -283,7 +283,7 @@ fn the_selection_scrolls_into_view() {
 }
 
 #[test]
-fn page_keys_scroll_by_the_view() {
+fn page_keys_scroll_by_the_view_and_leave_nothing_selected() {
     let mut harness = numbered(200, "pages.rs", WIDE);
     let first = harness.state().view.in_view.clone();
     press(&mut harness, Key::PageDown, 1);
@@ -292,6 +292,45 @@ fn page_keys_scroll_by_the_view() {
     press(&mut harness, Key::PageUp, 1);
     assert_eq!(harness.state().view.in_view, first);
     assert_eq!(selected(&harness), None);
+}
+
+#[test]
+fn page_keys_take_the_selection_with_the_view() {
+    let mut harness = numbered(200, "page_selection.rs", WIDE);
+    press(&mut harness, Key::ArrowDown, 4);
+    let first = harness.state().view.in_view.clone();
+    press(&mut harness, Key::PageDown, 1);
+    let paged = selected(&harness).unwrap();
+    assert!(paged >= 3 + first.len() - 2, "{first:?} then {paged}");
+    assert!(harness.state().view.in_view.contains(&paged));
+    assert!(harness.state().view.in_view.start > 0);
+    press(&mut harness, Key::PageUp, 1);
+    assert_eq!(selected(&harness), Some(3));
+    assert_eq!(harness.state().view.in_view, first);
+}
+
+#[test]
+fn page_keys_stop_at_the_first_and_last_rows() {
+    let mut harness = numbered(200, "page_ends.rs", WIDE);
+    press(&mut harness, Key::ArrowDown, 4);
+    press(&mut harness, Key::PageDown, 30);
+    assert_eq!(selected(&harness), Some(199));
+    assert!(harness.state().view.in_view.contains(&199));
+    press(&mut harness, Key::PageUp, 30);
+    assert_eq!(selected(&harness), Some(0));
+    assert_eq!(harness.state().view.in_view.start, 0);
+}
+
+#[test]
+fn a_page_key_returns_to_a_selection_out_of_view() {
+    let mut harness = numbered(200, "page_return.rs", WIDE);
+    harness.state_mut().view.selected = Some(150);
+    harness.run();
+    assert!(!harness.state().view.in_view.contains(&150));
+    press(&mut harness, Key::PageUp, 1);
+    let paged = selected(&harness).unwrap();
+    assert!((100..150).contains(&paged), "{paged}");
+    assert!(harness.state().view.in_view.contains(&paged));
 }
 
 #[test]
