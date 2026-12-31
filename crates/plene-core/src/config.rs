@@ -10,12 +10,50 @@ use serde::{Deserialize, Serialize};
 
 use crate::category::Category;
 
-/// What the reader has chosen: the categories left as written, not expanded, and the
-/// ones that start off and are expanded.
+/// How the window lays out the source and its transcription.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum WindowLayout {
+    SideBySide,
+    /// The source across the whole width, with the selected row's transcription
+    /// beneath its source.
+    #[default]
+    SelectedLine,
+    SourceOnly,
+}
+
+impl WindowLayout {
+    pub const ALL: [WindowLayout; 3] = [
+        WindowLayout::SideBySide,
+        WindowLayout::SelectedLine,
+        WindowLayout::SourceOnly,
+    ];
+
+    /// The id a config file names it by.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            WindowLayout::SideBySide => "side-by-side",
+            WindowLayout::SelectedLine => "selected-line",
+            WindowLayout::SourceOnly => "source",
+        }
+    }
+
+    /// The name shown to the reader.
+    pub fn label(self) -> &'static str {
+        match self {
+            WindowLayout::SideBySide => "Side by side",
+            WindowLayout::SelectedLine => "Selected line",
+            WindowLayout::SourceOnly => "Source",
+        }
+    }
+}
+
+/// What the reader has chosen: the categories left as written, not expanded, the ones
+/// that start off and are expanded, and the window's layout.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Config {
     pub keep: Vec<Category>,
     pub expand: Vec<Category>,
+    pub layout: WindowLayout,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -36,6 +74,8 @@ struct ConfigFile {
     keep: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     expand: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    layout: Option<String>,
 }
 
 impl Config {
@@ -85,11 +125,13 @@ impl Config {
         Config {
             keep: named(false),
             expand: named(true),
+            ..Config::default()
         }
     }
 
     /// Parses a config file. A category that is not one is skipped with a warning, and
-    /// one named twice counts once. `expand` takes only the categories that start off.
+    /// one named twice counts once. `expand` takes only the categories that start off. A
+    /// layout that is not one is skipped with a warning too.
     pub fn parse(text: &str) -> Result<(Config, Vec<String>), ConfigError> {
         let file: ConfigFile =
             toml::from_str(text).map_err(|error| ConfigError(error.to_string()))?;
@@ -110,10 +152,23 @@ impl Config {
                 Err(problem) => warnings.push(format!("skipping {problem}")),
             }
         }
-        Ok((Config { keep, expand }, warnings))
+        let mut layout = WindowLayout::default();
+        if let Some(id) = file.layout {
+            match WindowLayout::ALL.iter().find(|known| known.as_str() == id) {
+                Some(known) => layout = *known,
+                None => warnings.push(format!("skipping unknown layout `{id}`")),
+            }
+        }
+        let config = Config {
+            keep,
+            expand,
+            layout,
+        };
+        Ok((config, warnings))
     }
 
-    /// The config as a file `parse` reads back, with the categories in their usual order.
+    /// The config as a file `parse` reads back, with the categories in their usual order
+    /// and the layout when it is not the default.
     pub fn to_toml(&self) -> String {
         let listed = |list: &[Category]| -> Vec<String> {
             Category::ALL
@@ -125,6 +180,8 @@ impl Config {
         let file = ConfigFile {
             keep: listed(&self.keep),
             expand: listed(&self.expand),
+            layout: (self.layout != WindowLayout::default())
+                .then(|| self.layout.as_str().to_string()),
         };
         toml::to_string(&file).expect("a config serializes")
     }

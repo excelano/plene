@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use plene_core::{Category, Config};
+use plene_core::{Category, Config, WindowLayout};
 
 fn parse(text: &str) -> (Config, Vec<String>) {
     Config::parse(text).unwrap()
@@ -190,6 +190,7 @@ fn expand_is_written_only_when_there_is_something_to_say_and_reads_back() {
     let config = Config {
         keep: vec![Category::Ends],
         expand: vec![Category::Elision],
+        ..Config::default()
     };
     let text = config.to_toml();
     assert_eq!(text, "keep = [\"ends\"]\nexpand = [\"elision\"]\n");
@@ -215,4 +216,33 @@ fn a_set_of_kept_categories_is_made_into_the_config_that_gives_it_back() {
     }
     assert_eq!(Config::from_kept(&[]).expand, [Category::Elision]);
     assert!(Config::from_kept(&[Category::Elision]).expand.is_empty());
+}
+
+#[test]
+fn a_layout_is_read_and_written_unless_it_is_the_default() {
+    for layout in WindowLayout::ALL {
+        let config = Config {
+            layout,
+            ..Config::default()
+        };
+        let written = config.to_toml();
+        assert_eq!(
+            written.contains("layout"),
+            layout != WindowLayout::SelectedLine,
+            "{written}"
+        );
+        assert_eq!(parse(&written), (config, Vec::new()));
+    }
+    assert_eq!(
+        parse("layout = \"side-by-side\"").0.layout,
+        WindowLayout::SideBySide
+    );
+    assert_eq!(parse("").0.layout, WindowLayout::SelectedLine);
+}
+
+#[test]
+fn an_unknown_layout_is_skipped_with_a_warning() {
+    let (config, warnings) = parse("layout = \"stacked\"");
+    assert_eq!(config, Config::default());
+    assert_eq!(warnings, ["skipping unknown layout `stacked`"]);
 }

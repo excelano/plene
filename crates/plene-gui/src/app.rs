@@ -15,7 +15,7 @@ use eframe::egui::{
     Modifiers, OpenUrl, Panel, Pos2, Rect, RichText, ScrollArea, Sense, Shape, Stroke, TextEdit,
     Ui, Vec2, ViewportCommand,
 };
-use plene_core::{Category, Config, Edition, Glossary, Role, Span};
+use plene_core::{Category, Config, Edition, Glossary, Line, Role, Span, WindowLayout};
 
 use crate::document::{Document, Moves};
 use crate::folding::{Folding, folds_opening_at};
@@ -44,7 +44,8 @@ const SELECTION_ALPHA: f32 = 0.35;
 pub struct Settings {
     /// The categories left as written at start. By default those that start off.
     pub kept: Vec<Category>,
-    /// Where changes to the Expand menu are saved. None keeps them to the session: the
+    pub layout: WindowLayout,
+    /// Where changes to the layout and the Expand menu are saved. None keeps them to the session: the
     /// command line decided what is kept, or the config file could not be read, and
     /// saving over it would lose what is there.
     pub save_to: Option<PathBuf>,
@@ -56,6 +57,7 @@ impl Default for Settings {
     fn default() -> Settings {
         Settings {
             kept: Category::kept(&[], &[]),
+            layout: WindowLayout::default(),
             save_to: None,
             problems: Vec::new(),
         }
@@ -71,14 +73,14 @@ pub struct App {
     open_error: Option<String>,
     document: Option<Document>,
     view: View,
-    /// How the source and its transcription are laid out. Side by side at start, and
-    /// the choice holds across the files opened.
-    layout: Layout,
+    /// How the source and its transcription are laid out. The choice holds across the
+    /// files opened and is saved with the Expand menu's.
+    layout: WindowLayout,
     /// The categories the reader has switched off: left as written in the
     /// transcription. All are on at start, and the choice holds across the files opened.
     kept: Vec<Category>,
     save_to: Option<PathBuf>,
-    /// Why the Expand menu's choices could not be saved, until they can.
+    /// Why the reader's choices could not be saved, until they can.
     save_error: Option<String>,
     search: Search,
     /// The tokens related to the one last clicked.
@@ -89,32 +91,16 @@ pub struct App {
     title: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-enum Layout {
-    SideBySide,
-    /// The source across the whole width, with the selected row's transcription
-    /// beneath its source.
-    SelectedLine,
-    SourceOnly,
+/// The panes `layout` shows across the window.
+fn panes(layout: WindowLayout) -> usize {
+    match layout {
+        WindowLayout::SideBySide => 2,
+        WindowLayout::SelectedLine | WindowLayout::SourceOnly => 1,
+    }
 }
 
-impl Layout {
-    const ALL: [(Layout, &str); 3] = [
-        (Layout::SideBySide, "Side by side"),
-        (Layout::SelectedLine, "Selected line"),
-        (Layout::SourceOnly, "Source"),
-    ];
-
-    fn panes(self) -> usize {
-        match self {
-            Layout::SideBySide => 2,
-            Layout::SelectedLine | Layout::SourceOnly => 1,
-        }
-    }
-
-    fn transcription_shown(self) -> bool {
-        self != Layout::SourceOnly
-    }
+fn transcription_shown(layout: WindowLayout) -> bool {
+    layout != WindowLayout::SourceOnly
 }
 
 /// Where the reader is in the open document: the rows' geometry, the selected row, the
@@ -228,7 +214,7 @@ impl App {
             open_error: None,
             document: None,
             view: View::default(),
-            layout: Layout::SideBySide,
+            layout: settings.layout,
             kept: settings.kept,
             save_to: settings.save_to,
             save_error: None,
@@ -243,14 +229,18 @@ impl App {
         app
     }
 
+    /// Opens `path` on the first line its transcription changes, so that the Selected
+    /// line layout has something to show.
     fn open(&mut self, path: &Path) {
         match Document::open(path, self.edition, &self.glossary.without(&self.kept)) {
             Ok(document) => {
-                self.document = Some(document);
                 self.view = View {
                     changed_only: self.view.changed_only,
+                    selected: document.lines.iter().position(Line::is_changed),
+                    reveal: true,
                     ..View::default()
                 };
+                self.document = Some(document);
                 self.search.mark_stale();
                 self.related.clear();
                 self.open_error = None;
@@ -361,8 +351,11 @@ impl App {
             if ui.button("Open…").clicked() {
                 self.pick_file();
             }
-            for (layout, label) in Layout::ALL {
-                if ui.selectable_label(self.layout == layout, label).clicked() {
+            for layout in WindowLayout::ALL {
+                if ui
+                    .selectable_label(self.layout == layout, layout.label())
+                    .clicked()
+                {
                     self.set_layout(layout);
                 }
             }
@@ -395,7 +388,10 @@ impl App {
 
     fn save_settings(&mut self) {
         if let Some(path) = &self.save_to {
-            let config = Config::from_kept(&self.kept);
+            let config = Config {
+                layout: self.layout,
+                ..Config::from_kept(&self.kept)
+            };
             self.save_error = config
                 .save(path)
                 .err()
@@ -419,10 +415,11 @@ impl App {
         }
     }
 
-    fn set_layout(&mut self, layout: Layout) {
+    fn set_layout(&mut self, layout: WindowLayout) {
         if layout != self.layout {
             self.layout = layout;
             self.rows_changed();
+            self.save_settings();
         }
     }
 
@@ -487,8 +484,8 @@ impl App {
                     .changed()
                 {
                     changed = true;
-                    if scope == Scope::Transcription && !self.layout.transcription_shown() {
-                        self.set_layout(Layout::SideBySide);
+                    if scope == Scope::Transcription && !transcription_shown(self.layout) {
+                        self.set_layout(WindowLayout::SideBySide);
                     }
                 }
             }
@@ -523,7 +520,7 @@ impl App {
         let from = self.view.selected.unwrap_or(self.view.top_row());
         self.search.refresh(
             &document.lines,
-            self.layout.transcription_shown(),
+            transcription_shown(self.layout),
             self.view.changed_only,
             from,
         );
@@ -560,18 +557,13 @@ impl App {
         glossary: &Glossary,
         search: &Search,
         related: &mut Related,
-        layout: Layout,
+        layout: WindowLayout,
     ) {
         let lines = &document.lines;
         let font = FontId::monospace(FONT_SIZE);
         let (char_width, row_height) =
             ui.fonts_mut(|fonts| (fonts.glyph_width(&font, '0'), fonts.row_height(&font)));
-        let columns = Columns::new(
-            ui.available_width(),
-            char_width,
-            lines.len(),
-            layout.panes(),
-        );
+        let columns = Columns::new(ui.available_width(), char_width, lines.len(), panes(layout));
         let column = columns.text_width;
         let visuals = ui.visuals().clone();
         let typing = ui.ctx().egui_wants_keyboard_input();
@@ -612,7 +604,7 @@ impl App {
         }
         let grown = view
             .selected
-            .filter(|row| layout == Layout::SelectedLine && lines[*row].is_changed());
+            .filter(|row| layout == WindowLayout::SelectedLine && lines[*row].is_changed());
         let cell_height = |row: usize, side: Side| {
             let job = layout_job(&lines[row], side, column, &visuals, &[]);
             ui.fonts_mut(|fonts| fonts.layout_job(job))
@@ -624,11 +616,11 @@ impl App {
             let row = shown[at];
             let source = cell_height(row, Side::Source);
             let cells = match layout {
-                Layout::SideBySide => source.max(cell_height(row, Side::Transcription)),
-                Layout::SelectedLine if grown == Some(row) => {
+                WindowLayout::SideBySide => source.max(cell_height(row, Side::Transcription)),
+                WindowLayout::SelectedLine if grown == Some(row) => {
                     source + cell_height(row, Side::Transcription)
                 }
-                Layout::SelectedLine | Layout::SourceOnly => source,
+                WindowLayout::SelectedLine | WindowLayout::SourceOnly => source,
             };
             cells + ROW_SPACING
         };
@@ -712,9 +704,9 @@ impl App {
                         );
                     fold_marker(ui, centre, folded.is_some(), visuals.weak_text_color());
                 }
-                let stacked = layout == Layout::SelectedLine;
+                let stacked = layout == WindowLayout::SelectedLine;
                 let cells: &[Side] =
-                    if layout == Layout::SideBySide || stacked && view.grown == Some(row) {
+                    if layout == WindowLayout::SideBySide || stacked && view.grown == Some(row) {
                         &[Side::Source, Side::Transcription]
                     } else {
                         &[Side::Source]

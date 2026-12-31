@@ -20,7 +20,7 @@ plene makes no network calls of any kind. It has no auth layer, no telemetry, no
 
 ## What plene stores
 
-The command-line tool writes no files, keeps no cache, and holds no state between runs. The window, `plene-gui`, saves the categories you choose to keep or expand to the `plene/config.toml` named above, writing a staging file beside it and moving it into place; a config it could not read is reported and not written over, and a session whose categories came from the command line saves nothing.
+The command-line tool writes no files, keeps no cache, and holds no state between runs. The window, `plene-gui`, saves the layout and the categories you choose to keep or expand to the `plene/config.toml` named above, writing a staging file beside it and moving it into place; a config it could not read is reported and not written over, and a session whose categories came from the command line saves nothing.
 
 ## Verifying releases
 

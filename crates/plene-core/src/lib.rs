@@ -19,7 +19,7 @@ use std::ops::Range;
 use ra_ap_syntax::SourceFile;
 
 pub use category::{Category, UnknownCategory};
-pub use config::{Config, ConfigError};
+pub use config::{Config, ConfigError, WindowLayout};
 pub use fold::{Fold, folds};
 pub use glossary::{Glossary, GlossaryEntry, GlossaryError};
 pub use highlight::HighlightClass;

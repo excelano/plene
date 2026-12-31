@@ -27,14 +27,26 @@ fn refuse_dialog() -> Option<PathBuf> {
     panic!("a test raised the native file dialog");
 }
 
-fn app_with(file: Option<&Path>) -> App {
+fn app_from(settings: Settings, file: Option<&Path>) -> App {
     let mut app = App::new(
         Edition::default(),
         Ok((Glossary::default(), Vec::new())),
-        Settings::default(),
+        settings,
         file,
     );
     app.picker = Box::new(refuse_dialog);
+    app
+}
+
+/// A window with both panes showing and nothing selected yet, which most tests start
+/// from.
+fn app_with(file: Option<&Path>) -> App {
+    let both_panes = Settings {
+        layout: WindowLayout::SideBySide,
+        ..Settings::default()
+    };
+    let mut app = app_from(both_panes, file);
+    app.view.selected = None;
     app
 }
 
@@ -341,14 +353,57 @@ fn an_empty_file_has_nothing_to_select() {
     assert_eq!(selected(&harness), None);
 }
 
+/// The first line a transcription changes is far enough down to be out of view.
+fn changed_far_down() -> String {
+    format!(
+        "{}fn f(x: &mut u8) {{}}\nfn g() {{}}\n",
+        "// x\n".repeat(60)
+    )
+}
+
 #[test]
-fn opening_a_file_clears_the_selection() {
+fn the_window_starts_on_the_first_changed_line_with_its_transcription() {
+    let file = temp_file("starts.rs", &changed_far_down());
+    let harness = window(app_from(Settings::default(), Some(&file)), WIDE);
+    assert_eq!(harness.state().layout, WindowLayout::SelectedLine);
+    assert_eq!(selected(&harness), Some(60));
+    assert!(harness.state().view.in_view.contains(&60));
+    let texts = painted_texts(&harness);
+    assert!(
+        texts
+            .iter()
+            .any(|text| text == "function f(x: borrowed mutable u8) {}"),
+        "{texts:?}"
+    );
+}
+
+#[test]
+fn opening_a_file_selects_its_first_changed_line_or_none() {
     let mut harness = numbered(5, "before.rs", WIDE);
-    press(&mut harness, Key::ArrowDown, 2);
-    let dropped = temp_file("after.rs", "fn f() {}\n");
-    harness.input_mut().dropped_files = vec![Arc::new(Dropped(dropped))];
-    harness.run();
-    assert_eq!(selected(&harness), None);
+    press(&mut harness, Key::ArrowDown, 3);
+    for (contents, expected) in [("use a;\nfn f() {}\n", Some(1)), ("use a;\n", None)] {
+        let dropped = temp_file("after.rs", contents);
+        harness.input_mut().dropped_files = vec![Arc::new(Dropped(dropped))];
+        harness.run();
+        assert_eq!(selected(&harness), expected, "{contents}");
+    }
+}
+
+#[test]
+fn the_layout_chosen_is_saved_with_the_expand_menus_choices() {
+    let config = config_path("layout");
+    let settings = Settings {
+        save_to: Some(config.clone()),
+        ..Settings::default()
+    };
+    let mut harness = with_settings(settings, "layout_saved.rs");
+    choose_layout(&mut harness, "Side by side");
+    let saved = Config::load_from(&config).unwrap().0;
+    assert_eq!(saved.layout, WindowLayout::SideBySide);
+    toggle_expansion(&mut harness, "Lifetimes and labels");
+    let saved = Config::load_from(&config).unwrap().0;
+    assert_eq!(saved.layout, WindowLayout::SideBySide);
+    assert_eq!(saved.keep, [Category::Lifetimes]);
 }
 
 #[test]
@@ -370,14 +425,14 @@ fn choose_layout(harness: &mut Harness<'_, App>, label: &str) {
 #[test]
 fn the_transcription_hides_and_shows_again() {
     let mut harness = numbered(3, "toggle.rs", WIDE);
-    assert_eq!(harness.state().layout, Layout::SideBySide);
+    assert_eq!(harness.state().layout, WindowLayout::SideBySide);
     choose_layout(&mut harness, "Source");
-    assert_eq!(harness.state().layout, Layout::SourceOnly);
+    assert_eq!(harness.state().layout, WindowLayout::SourceOnly);
     // The source's tokens still show their cards.
     assert!(hover_shows(&mut harness, 0..450, "fn  →  function"));
 
     choose_layout(&mut harness, "Side by side");
-    assert_eq!(harness.state().layout, Layout::SideBySide);
+    assert_eq!(harness.state().layout, WindowLayout::SideBySide);
 }
 
 #[test]
@@ -390,7 +445,7 @@ fn hiding_the_transcription_measures_rows_by_the_source_alone() {
     let both = harness.state().view.rows.total();
     // The toolbar runs past so narrow a window, and a button out of sight takes no
     // click.
-    harness.state_mut().set_layout(Layout::SourceOnly);
+    harness.state_mut().set_layout(WindowLayout::SourceOnly);
     harness.run();
     let source_only = harness.state().view.rows.total();
     assert!(source_only < both, "{source_only} is not below {both}");
@@ -541,7 +596,7 @@ fn the_selected_line_layout_searches_the_transcription() {
     choose_layout(&mut harness, "Selected line");
     harness.get_by_label("Transcription only").click();
     harness.run();
-    assert_eq!(harness.state().layout, Layout::SelectedLine);
+    assert_eq!(harness.state().layout, WindowLayout::SelectedLine);
     harness.get_by_label("Next").click();
     harness.run();
     harness.get_by_label("2 of 2");
@@ -661,7 +716,7 @@ fn searching_the_transcription_shows_a_hidden_pane() {
     harness.get_by_label("No matches");
     harness.get_by_label("Transcription only").click();
     harness.run();
-    assert_eq!(harness.state().layout, Layout::SideBySide);
+    assert_eq!(harness.state().layout, WindowLayout::SideBySide);
     harness.get_by_label("1 of 2");
 }
 
@@ -1192,14 +1247,8 @@ fn a_file_without_bodies_has_nothing_to_fold() {
 
 /// A window opened on `LIFETIME` with `settings`, whose file dialog refuses.
 fn with_settings(settings: Settings, name: &str) -> Harness<'static, App> {
-    let mut app = App::new(
-        Edition::default(),
-        Ok((Glossary::default(), Vec::new())),
-        settings,
-        Some(&temp_file(name, LIFETIME)),
-    );
-    app.picker = Box::new(refuse_dialog);
-    window(app, WIDE)
+    let file = temp_file(name, LIFETIME);
+    window(app_from(settings, Some(&file)), WIDE)
 }
 
 /// A path for a config file of its own that does not exist yet.
@@ -1385,9 +1434,9 @@ fn changed_only_shows_the_changed_lines_in_every_layout_and_all_of_them_again() 
     let mut harness = opened(PARTLY_CHANGED, "changed.rs", WIDE);
     assert_eq!(shown(&harness).len(), 8, "off at start");
     toggle_changed_only(&mut harness);
-    for (_, label) in Layout::ALL {
-        choose_layout(&mut harness, label);
-        assert_eq!(shown(&harness), [1, 4, 7], "{label}");
+    for layout in WindowLayout::ALL {
+        choose_layout(&mut harness, layout.label());
+        assert_eq!(shown(&harness), [1, 4, 7], "{layout:?}");
     }
     let texts = painted_texts(&harness);
     for number in ["2", "5", "8"] {

@@ -38,7 +38,7 @@ struct Args {
     /// Leave these categories as written instead of expanding them, comma-separated:
     /// keywords, visibility, mutability, references, operators, ranges, patterns,
     /// lifetimes, bounds, flow, ends, macros. Replaces the config file's lists for this
-    /// run, and the Expand menu's changes are not saved.
+    /// run, and the window's changes are not saved.
     #[arg(long, value_delimiter = ',', value_name = "CATEGORY")]
     keep: Vec<Category>,
     /// Expand the categories that start off, comma-separated: elision. Replaces the
@@ -97,6 +97,7 @@ fn settings(
     match config() {
         Ok((config, warnings)) => Settings {
             kept: config.kept(),
+            layout: config.layout,
             save_to: config_path,
             problems: warnings
                 .into_iter()
@@ -145,6 +146,8 @@ fn main() -> eframe::Result {
 
 #[cfg(test)]
 mod tests {
+    use plene_core::WindowLayout;
+
     use super::*;
 
     #[test]
@@ -200,6 +203,21 @@ mod tests {
             settings.problems,
             ["warning: c.toml: skipping unknown category `x`"]
         );
+    }
+
+    #[test]
+    fn the_config_files_layout_is_the_start_unless_the_command_line_decides() {
+        let config = || {
+            let config = Config {
+                layout: WindowLayout::SideBySide,
+                ..Config::default()
+            };
+            Ok((config, Vec::new()))
+        };
+        let saved = settings(&parsed(&[]), config, path());
+        assert_eq!(saved.layout, WindowLayout::SideBySide);
+        let kept = settings(&parsed(&["--keep", "ends"]), config, path());
+        assert_eq!(kept.layout, WindowLayout::SelectedLine);
     }
 
     #[test]

@@ -1,5 +1,5 @@
 //! Renders plene-gui screenshots, light and dark, from plene-gui's own modules:
-//! `sample` opened, one row selected, and one hover card open.
+//! `sample` opened side by side, one row selected, and one hover card open.
 //!
 //!     plene-screenshots <sample.rs> <out-dir>
 //!
@@ -35,12 +35,13 @@ use std::path::Path;
 use eframe::egui::{Key, Pos2, Theme, Vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
-use plene_core::{Edition, Glossary};
+use plene_core::{Edition, Glossary, WindowLayout};
 
 /// The window, in logical pixels; rendered at twice that.
 const SIZE: Vec2 = Vec2::new(1500.0, 600.0);
-/// Rows selected by pressing Down this many times from the top.
-const SELECTED_ROW: usize = 3;
+/// The row to select, counted from 0: Down pressed this many times from the first row,
+/// which the sample changes and so opens on.
+const SELECTED_ROW: usize = 2;
 /// The hover card to open, by its first line.
 const CARD: &str = "&  →  borrow";
 
@@ -54,7 +55,10 @@ fn main() {
         let app = app::App::new(
             Edition::default(),
             Ok((Glossary::default(), Vec::new())),
-            app::Settings::default(),
+            app::Settings {
+                layout: WindowLayout::SideBySide,
+                ..app::Settings::default()
+            },
             Some(Path::new(sample)),
         );
         let mut harness = Harness::builder()
