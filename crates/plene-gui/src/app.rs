@@ -115,8 +115,8 @@ impl Layout {
 }
 
 /// Where the reader is in the open document: the rows' geometry, the selected row, the
-/// rows last in view, and what is folded away. The geometry and the rows in view count
-/// the rows shown, which skip the ones a fold hides; the selection is a document row.
+/// rows last in view, and what is hidden. The geometry and the rows in view count the
+/// rows shown, which skip the ones hidden; the selection is a document row.
 #[derive(Default)]
 struct View {
     rows: Rows,
@@ -125,7 +125,11 @@ struct View {
     /// The selected row is to be scrolled into view on the next frame.
     reveal: bool,
     folding: Folding,
-    /// The document rows shown, made again when a fold changes.
+    /// Only the lines the transcription changes are shown, and the opening lines of
+    /// folded bodies. Off at start, and the choice holds across the files opened.
+    changed_only: bool,
+    /// The document rows shown, made again when a fold, a category or `changed_only`
+    /// changes.
     shown: Option<Rc<Vec<usize>>>,
     /// The row shown with its transcription beneath it in the Selected line layout,
     /// as the rows' geometry has it.
@@ -135,14 +139,25 @@ struct View {
 impl View {
     fn shown(&mut self, document: &Document) -> Rc<Vec<usize>> {
         let folding = &self.folding;
+        let changed_only = self.changed_only;
         Rc::clone(self.shown.get_or_insert_with(|| {
-            Rc::new(folding.shown_rows(&document.folds, document.lines.len()))
+            let mut rows = folding.shown_rows(&document.folds, document.lines.len());
+            if changed_only {
+                rows.retain(|row| {
+                    document.lines[*row].is_changed()
+                        || folds_opening_at(&document.folds, *row)
+                            .iter()
+                            .any(|fold| folding.is_folded(fold))
+                });
+            }
+            Rc::new(rows)
         }))
     }
 
-    /// A fold changed: the rows shown are found again and measured again, and a
-    /// selection that was folded away moves to the row that is left holding it.
-    fn folds_changed(&mut self, document: &Document) {
+    /// What is hidden may have changed: the rows shown are found again and measured
+    /// again, and a selection that is now hidden moves up to the nearest row shown,
+    /// which for a fold is the row that holds it.
+    fn find_shown_again(&mut self, document: &Document) {
         self.shown = None;
         self.rows = Rows::default();
         let shown = self.shown(document);
@@ -212,7 +227,10 @@ impl App {
         match Document::open(path, self.edition, &self.glossary.without(&self.kept)) {
             Ok(document) => {
                 self.document = Some(document);
-                self.view = View::default();
+                self.view = View {
+                    changed_only: self.view.changed_only,
+                    ..View::default()
+                };
                 self.search.mark_stale();
                 self.related.clear();
                 self.open_error = None;
@@ -257,6 +275,12 @@ impl App {
         }
         CentralPanel::default().show(ui, |ui| {
             if let Some(document) = &self.document {
+                if self.view.shown(document).is_empty() && !document.lines.is_empty() {
+                    ui.centered_and_justified(|ui| {
+                        ui.label("No line of this file changes in the transcription.");
+                    });
+                    return;
+                }
                 Self::show_rows(
                     ui,
                     document,
@@ -296,6 +320,13 @@ impl App {
                     self.set_layout(layout);
                 }
             }
+            if ui
+                .checkbox(&mut self.view.changed_only, "Changed only")
+                .changed()
+            {
+                self.rows_changed();
+                self.view.reveal = true;
+            }
             self.expand_menu(ui);
             self.fold_buttons(ui);
             if let Some(document) = &self.document {
@@ -334,11 +365,11 @@ impl App {
         let folded = !self.view.folding.is_empty();
         if ui.button("Fold functions").clicked() {
             self.view.folding.fold_functions(&document.folds);
-            self.view.folds_changed(document);
+            self.view.find_shown_again(document);
         }
         if ui.add_enabled(folded, Button::new("Unfold all")).clicked() {
             self.view.folding.unfold_all();
-            self.view.folds_changed(document);
+            self.view.find_shown_again(document);
         }
     }
 
@@ -349,10 +380,12 @@ impl App {
         }
     }
 
-    /// What the rows hold or how tall they are has changed: they are measured again,
-    /// and the search has new text to look through.
+    /// Which rows are shown, what they hold or how tall they are has changed: they are
+    /// found and measured again, and the search has new text to look through.
     fn rows_changed(&mut self) {
-        self.view.rows = Rows::default();
+        if let Some(document) = &self.document {
+            self.view.find_shown_again(document);
+        }
         self.search.mark_stale();
         self.related.mark_stale();
     }
@@ -442,8 +475,12 @@ impl App {
             return;
         }
         let from = self.view.selected.unwrap_or(self.view.top_row());
-        self.search
-            .refresh(&document.lines, self.layout.transcription_shown(), from);
+        self.search.refresh(
+            &document.lines,
+            self.layout.transcription_shown(),
+            self.view.changed_only,
+            from,
+        );
         if jump {
             self.go_to(self.search.current_row());
         }
@@ -460,7 +497,7 @@ impl App {
             if self.view.folding.reveal(row)
                 && let Some(document) = &self.document
             {
-                self.view.folds_changed(document);
+                self.view.find_shown_again(document);
             }
             self.view.selected = Some(row);
             self.view.reveal = true;
@@ -511,7 +548,7 @@ impl App {
             };
             if let Some(fold) = fold {
                 view.folding.toggle(fold);
-                view.folds_changed(document);
+                view.find_shown_again(document);
             }
         }
         let shown = view.shown(document);
@@ -698,7 +735,7 @@ impl App {
                 }
             });
         if fold_toggled {
-            view.folds_changed(document);
+            view.find_shown_again(document);
         }
     }
 }

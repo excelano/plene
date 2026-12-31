@@ -70,13 +70,23 @@ impl Search {
     }
 
     /// Finds the matches again if they are stale, and puts the current one on the first
-    /// match at or after `from_row`, or the first of all when none follows.
-    pub fn refresh(&mut self, lines: &[Line], transcription_shown: bool, from_row: usize) {
+    /// match at or after `from_row`, or the first of all when none follows. With
+    /// `changed_only`, a line the transcription leaves as written has no matches.
+    pub fn refresh(
+        &mut self,
+        lines: &[Line],
+        transcription_shown: bool,
+        changed_only: bool,
+        from_row: usize,
+    ) {
         if !self.stale {
             return;
         }
         self.stale = false;
         self.matches = find_all(lines, &self.query, self.scope.sides(transcription_shown));
+        if changed_only {
+            self.matches.retain(|found| lines[found.row].is_changed());
+        }
         self.current = if self.matches.is_empty() {
             None
         } else {
@@ -181,7 +191,7 @@ mod tests {
             scope,
             ..Search::default()
         };
-        search.refresh(&lines(), transcription_shown, 0);
+        search.refresh(&lines(), transcription_shown, false, 0);
         search.matches.iter().map(|m| (m.row, m.side)).collect()
     }
 
@@ -264,10 +274,10 @@ mod tests {
             scope: Scope::Source,
             ..Search::default()
         };
-        search.refresh(&lines(), true, 1);
+        search.refresh(&lines(), true, false, 1);
         assert_eq!(search.current_row(), Some(1));
         search.mark_stale();
-        search.refresh(&lines(), true, 2);
+        search.refresh(&lines(), true, false, 2);
         assert_eq!(search.current_row(), Some(0), "none follows row 2");
     }
 
@@ -277,13 +287,13 @@ mod tests {
             query: "fn".to_string(),
             ..Search::default()
         };
-        search.refresh(&lines(), true, 0);
+        search.refresh(&lines(), true, false, 0);
         let count = search.count();
         search.query = "u8".to_string();
-        search.refresh(&lines(), true, 0);
+        search.refresh(&lines(), true, false, 0);
         assert_eq!(search.count(), count, "not stale, so not searched again");
         search.mark_stale();
-        search.refresh(&lines(), true, 0);
+        search.refresh(&lines(), true, false, 0);
         assert_ne!(search.count(), count);
     }
 
@@ -295,7 +305,7 @@ mod tests {
             ..Search::default()
         };
         assert_eq!(search.step(true), None, "nothing searched yet");
-        search.refresh(&lines(), true, 0);
+        search.refresh(&lines(), true, false, 0);
         assert_eq!(search.position(), Some(1));
         assert_eq!(search.step(true), Some(1));
         assert_eq!(search.position(), Some(2));
@@ -312,7 +322,7 @@ mod tests {
             query: "&mut".to_string(),
             ..Search::default()
         };
-        search.refresh(&lines(), true, 0);
+        search.refresh(&lines(), true, false, 0);
         let marks = search.marks(0, Side::Source);
         assert_eq!(marks.len(), 2);
         assert!(marks[0].kind == MarkKind::CurrentMatch && marks[1].kind == MarkKind::Match);

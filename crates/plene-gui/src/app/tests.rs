@@ -1330,3 +1330,117 @@ fn a_window_started_with_elision_expanded_shows_it_from_the_start() {
     let harness = window(app, WIDE);
     assert_eq!(return_reference(&harness), "borrowed (from x) ");
 }
+
+/// A struct whose only changed line is a field, then a function whose body is plain.
+const PARTLY_CHANGED: &str =
+    "struct S {\n    a: &'static u8,\n    b: u8,\n}\nfn f() {\n    x;\n}\nfn g() {}\n";
+
+fn toggle_changed_only(harness: &mut Harness<'_, App>) {
+    harness.get_by_label("Changed only").click();
+    harness.run();
+}
+
+#[test]
+fn changed_only_shows_the_changed_lines_in_every_layout_and_all_of_them_again() {
+    let mut harness = opened(PARTLY_CHANGED, "changed.rs", WIDE);
+    assert_eq!(shown(&harness).len(), 8, "off at start");
+    toggle_changed_only(&mut harness);
+    for (_, label) in Layout::ALL {
+        choose_layout(&mut harness, label);
+        assert_eq!(shown(&harness), [1, 4, 7], "{label}");
+    }
+    let texts = painted_texts(&harness);
+    for number in ["2", "5", "8"] {
+        assert!(texts.iter().any(|text| text == number), "{number}");
+    }
+    assert!(!texts.iter().any(|text| text == "1"), "{texts:?}");
+    toggle_changed_only(&mut harness);
+    assert_eq!(shown(&harness).len(), 8);
+}
+
+#[test]
+fn the_arrows_move_over_the_changed_lines() {
+    let mut harness = opened(PARTLY_CHANGED, "changed_arrows.rs", WIDE);
+    toggle_changed_only(&mut harness);
+    for expected in [1, 4, 7, 7] {
+        press(&mut harness, Key::ArrowDown, 1);
+        assert_eq!(selected(&harness), Some(expected));
+    }
+}
+
+#[test]
+fn a_selection_that_changed_only_hides_moves_up_to_a_line_it_keeps() {
+    let mut harness = opened(PARTLY_CHANGED, "changed_selection.rs", WIDE);
+    press(&mut harness, Key::ArrowDown, 6);
+    assert_eq!(selected(&harness), Some(5));
+    toggle_changed_only(&mut harness);
+    assert_eq!(selected(&harness), Some(4));
+}
+
+#[test]
+fn changed_only_keeps_the_selection_in_view() {
+    let source = format!("{}fn last() {{}}\n", "x;\nfn f() {}\n".repeat(200));
+    let mut harness = opened(&source, "changed_in_view.rs", WIDE);
+    toggle_changed_only(&mut harness);
+    press(&mut harness, Key::ArrowDown, 101);
+    assert_eq!(selected(&harness), Some(201));
+    toggle_changed_only(&mut harness);
+    assert!(harness.state().view.in_view.contains(&201));
+}
+
+#[test]
+fn switching_a_category_finds_the_changed_lines_again() {
+    let mut harness = opened(PARTLY_CHANGED, "changed_expand.rs", WIDE);
+    toggle_changed_only(&mut harness);
+    toggle_expansion(&mut harness, "Keywords");
+    assert_eq!(shown(&harness), [1]);
+    toggle_expansion(&mut harness, "Keywords");
+    assert_eq!(shown(&harness), [1, 4, 7]);
+}
+
+#[test]
+fn a_folded_body_keeps_its_opening_line_though_it_is_unchanged() {
+    let mut harness = opened(PARTLY_CHANGED, "changed_fold.rs", WIDE);
+    toggle_changed_only(&mut harness);
+    press(&mut harness, Key::ArrowDown, 1);
+    press(&mut harness, Key::ArrowLeft, 1);
+    assert_eq!(shown(&harness), [0, 4, 7]);
+    assert_eq!(selected(&harness), Some(0));
+    harness.get_by_label("Unfold all").click();
+    harness.run();
+    assert_eq!(shown(&harness), [1, 4, 7]);
+}
+
+#[test]
+fn changed_only_searches_the_changed_lines() {
+    let mut harness = searching(PARTLY_CHANGED, "changed_search.rs", "u8");
+    harness.get_by_label("1 of 4");
+    toggle_changed_only(&mut harness);
+    harness.get_by_label("1 of 2");
+    assert_eq!(shown(&harness), [1, 4, 7]);
+    toggle_changed_only(&mut harness);
+    harness.get_by_label("1 of 4");
+}
+
+#[test]
+fn a_file_with_no_changed_line_says_so() {
+    let mut harness = opened("x!();\n", "changed_none.rs", WIDE);
+    let message = "No line of this file changes in the transcription.";
+    assert!(harness.query_by_label(message).is_none());
+    toggle_changed_only(&mut harness);
+    harness.get_by_label(message);
+
+    let mut empty = opened("", "changed_empty.rs", WIDE);
+    toggle_changed_only(&mut empty);
+    assert!(empty.query_by_label(message).is_none());
+}
+
+#[test]
+fn changed_only_holds_across_the_files_opened() {
+    let mut harness = window(app_with(None), WIDE);
+    toggle_changed_only(&mut harness);
+    let dropped = temp_file("changed_next.rs", PARTLY_CHANGED);
+    harness.input_mut().dropped_files = vec![Arc::new(Dropped(dropped))];
+    harness.run();
+    assert_eq!(shown(&harness), [1, 4, 7]);
+}
